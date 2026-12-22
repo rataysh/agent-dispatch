@@ -12,5 +12,5 @@ Common scripts of the agents. Tools of one project live in `projects/<project>/t
 | [stack](stack/README.md) | connects a project to the rules of its technology |
 | [repo-hygiene](repo-hygiene/README.md) | repository cleanliness: broken links, long files, tools without tests |
 | [retro](retro/README.md) | review of chats over a period: where agents lost time and made mistakes |
-| [english](english/README.md) | for those who change this repository itself: a git hook and a GitHub check that everything is in English; off in your folder |
+| [english](english/README.md) | for those who change this repository itself: git hooks that keep everything in English; off in your folder |
 | [lab-doctor](lab-doctor/README.md) | what this machine can do; read only |

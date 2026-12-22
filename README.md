@@ -36,7 +36,7 @@ People who already use Claude Code in a terminal, want several tasks going at on
 ## What it does not do
 
 - No window with tabs, no app of its own, no Windows. Agents do not survive a reboot.
-- **On Linux nobody has worked with it yet.** Every change is built, tested and installed on Ubuntu 24.04 by GitHub, with stub programs in place of the agents. Real work with live agents was on macOS only.
+- **On Linux nobody has worked with it yet.** It was built, tested and installed on Ubuntu 24.04 once, in December 2026, with stub programs in place of the agents; later changes are not checked on Linux by themselves. Real work with live agents was on macOS only.
 - It does not limit spending: each agent is a normal Claude Code session on your plan.
 
 ## Before you install: safety
@@ -160,7 +160,9 @@ What stays: Claude Code's own records (`~/.claude.json` — trust, `~/.claude/pr
 
 ## Change this repository
 
-Files, file names and commit messages here are in English only, and a check on GitHub holds that. In your clone of this repository: `git config core.hooksPath tools/english/hooks`. It is not about your own hub: there you write in any language.
+Files, file names and commit messages here are in English only. Git hooks hold that: in your clone of this repository run `git config core.hooksPath tools/english/hooks`. It is not about your own hub: there you write in any language.
+
+GitHub checks nothing by itself here. The tests of Linux and macOS are started by hand, in a fork too: `gh workflow run check.yml --ref <branch>`.
 
 ## License
 

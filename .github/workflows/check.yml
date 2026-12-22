@@ -1,9 +1,7 @@
 # Checks of this repository on Linux and macOS. They only read: no secrets, no publishing.
-# In a person's own hub this does not run: there the checks run before every merge.
+# Started only by hand: gh workflow run check.yml --ref <branch>
 name: check
-on:
-  push:
-  pull_request:
+on: workflow_dispatch
 permissions:
   contents: read
 concurrency:
@@ -11,8 +9,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  tests:
-    if: startsWith(github.event.repository.html_url, 'https://github.com/rataysh/agent-dispatch')
+  check: # one job per system: GitHub often has no second free Mac
     strategy:
       fail-fast: false
       matrix:
@@ -41,21 +38,8 @@ jobs:
           done
           python3 -B tools/repo-hygiene/check.py || failed=1
           exit $failed
-
-  install:
-    if: startsWith(github.event.repository.html_url, 'https://github.com/rataysh/agent-dispatch')
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
       - name: Commands of INSTALL.md, steps 2 and 3
+        if: ${{ !cancelled() }}
         run: |
           git checkout -q -B main
           git config --global user.name check
@@ -71,8 +55,9 @@ jobs:
           git status -sb | grep -qF 'main...origin/main'
           python3 tools/dispatch/terminals.py check
       - name: Step 4, the machine (Claude Code is not installed here)
+        if: ${{ !cancelled() }}
         run: |
           cd ~/my-hub
           tools/lab-doctor/lab-doctor.sh | tee "$RUNNER_TEMP/doctor.txt"
-          ! grep -E '^[^ ]+ +error' "$RUNNER_TEMP/doctor.txt"
+          if grep -E '^[^ ]+ +error' "$RUNNER_TEMP/doctor.txt"; then exit 1; fi
           for name in agent-term python3 hook-contracts hook-guards; do grep -qE "^$name +ok" "$RUNNER_TEMP/doctor.txt"; done

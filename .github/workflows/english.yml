@@ -1,16 +1,12 @@
 # Everything in the repository of the tool is in English: files, their names, commit messages. See tools/english/README.md.
-# A person's own folder may be in any language, so elsewhere this does not run.
+# Started only by hand: gh workflow run english.yml. Before a commit and a push the same is checked by the git hooks in tools/english/hooks.
 name: english
-on:
-  push:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
+on: workflow_dispatch
 permissions:
   contents: read
 
 jobs:
   english:
-    if: startsWith(github.event.repository.html_url, 'https://github.com/rataysh/agent-dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -20,9 +16,3 @@ jobs:
           persist-credentials: false
       - name: Files, names and messages of every commit
         run: python3 -B tools/english/check.py commits HEAD
-      - name: Title and text of the pull request
-        if: github.event_name == 'pull_request'
-        env: # through variables: this text is written by a stranger
-          TITLE: ${{ github.event.pull_request.title }}
-          BODY: ${{ github.event.pull_request.body }}
-        run: python3 -B tools/english/check.py text "$TITLE $BODY"

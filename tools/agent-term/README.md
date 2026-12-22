@@ -71,7 +71,7 @@ It is built by itself at the first launch; ahead of time — `python3 tools/disp
 ## What was verified
 
 - **macOS, live agents:** Claude Code — a turn, a question on screen, an answer, Escape, a person attaching, an emergency stop of the holder; Codex 0.178 — launch, brief, permission window, answer, interrupted turn, exit; Antigravity 1.6.1 — launch, brief, question on screen, answer, end of turn. History in all three — 90–100 lines in a row without losses.
-- **Linux (Ubuntu 24.04, x86-64 and ARM):** the build and all tests, on every change; the programs in the terminals are stubs.
+- **Linux (Ubuntu 24.04, x86-64 and ARM):** the build and all tests, in December 2026; later changes are checked there only by hand (`.github/workflows/check.yml`). The programs in the terminals are stubs.
 - **Not verified:** live agents on Linux, other distributions, work for many days in a row. On Linux the system may be set to stop your programs when you log out (`KillUserProcesses` of systemd).
 
 ## Checks
