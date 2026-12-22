@@ -31,12 +31,12 @@ People who already use Claude Code in a terminal, want several tasks going at on
 - a merge queue: scope of changed files, the project's own `checks`, then push;
 - hooks that stop agents from force-pushing, skipping git hooks, committing keys, writing outside their scope or deploying without your "go";
 - someone else's repository as a **guest**: only a branch is pushed, nothing of ours is added to it;
-- its own small terminal holder (`tools/agent-term`, Rust): no server, no network port.
+- its own small terminal holder ([agent-term](tools/agent-term/README.md), Rust): no server, no network port. It works without the rest, too.
 
 ## What it does not do
 
 - No window with tabs, no app of its own, no Windows. Agents do not survive a reboot.
-- **Linux is not tested.** Everything was tested on macOS only.
+- **On Linux nobody has worked with it yet.** Every change is built, tested and installed on Ubuntu 24.04 by GitHub, with stub programs in place of the agents. Real work with live agents was on macOS only.
 - It does not limit spending: each agent is a normal Claude Code session on your plan.
 
 ## Before you install: safety
@@ -50,9 +50,9 @@ People who already use Claude Code in a terminal, want several tasks going at on
 
 ## What you need
 
-- macOS, `git`, Python 3.12 (late releases of 3.10 and 3.11 work too; no packages). The `python3` of macOS is 3.9: `brew install python`;
+- macOS or Linux, `git`, Python 3.12 (late releases of 3.10 and 3.11 should work too; no packages). The `python3` of macOS is 3.9: `brew install python`;
 - [Claude Code](https://code.claude.com/docs), logged in;
-- Rust 1.78+ and the Apple command line tools, to build the terminal holder once (`brew install rust`, `xcode-select --install`).
+- Rust 1.78+ and a C compiler, to build the terminal holder once. macOS: `brew install rust`, `xcode-select --install`. Ubuntu, Debian: [rustup](https://rustup.rs) (the package in Ubuntu 24.04 is too old), `sudo apt install build-essential`.
 
 Not needed: Orca, Codex, Antigravity, `gh`. Agents are Claude Code by default, so it is needed even when your own chat is in Codex. The first build downloads a few Rust libraries. Orca is another place for terminals (`"terminals": "orca"` in `hub.json`).
 
@@ -64,7 +64,7 @@ The hub is a folder of its own, next to your projects. Replace `my-hub` with any
 cd ~
 git clone -o core https://github.com/rataysh/agent-dispatch my-hub
 cd my-hub
-sed -i '' 's/agent-dispatch/my-hub/g' hub.json
+sed -i.bak 's/agent-dispatch/my-hub/g' hub.json && rm hub.json.bak
 git commit -am "my hub"
 
 # The hub needs an `origin`. A local one: nothing leaves this computer.
@@ -154,7 +154,8 @@ What stays: Claude Code's own records (`~/.claude.json` — trust, `~/.claude/pr
 
 - The desktop app as the place of the dispatcher chat: whether it wakes up by itself when an agent finishes. The terminal does.
 - A live Codex chat as the dispatcher: the commands and the waiting were tested, the chat itself was not.
-- Linux; Python 3.10 and 3.11; a company GitHub with SSO or a server other than GitHub.
+- Live agents on Linux: Claude Code, Codex and Antigravity in the terminal holder, and whether they outlive your logout from the system. Other distributions than Ubuntu 24.04, WSL.
+- Python 3.10 and 3.11; a company GitHub with SSO or a server other than GitHub.
 - The trust question and the login of Claude Code: only a person can pass them, so the automatic check of this guide stops there.
 
 ## Change this repository

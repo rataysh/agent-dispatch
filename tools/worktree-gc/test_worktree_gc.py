@@ -353,8 +353,18 @@ class OpenPathsTests(unittest.TestCase):
         self.assertTrue(rules.in_use(rules.Worktree(Path(os.getcwd())), rules.open_paths() or []))
 
     def test_no_lsof_is_not_nobody(self):
-        with mock.patch.object(subprocess, 'run', side_effect=OSError):
+        with mock.patch.object(subprocess, 'run', side_effect=OSError), mock.patch.object(rules, 'PROC', Path('/nonexistent')):
             self.assertIsNone(rules.open_paths())
+
+    def test_linux_needs_no_lsof(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rules, 'PROC', Path(tmp)), mock.patch.object(subprocess, 'run', side_effect=OSError):
+            (Path(tmp) / 'self/fd').mkdir(parents=True)
+            self.assertIsNone(rules.open_paths())
+            (Path(tmp) / '7/fd').mkdir(parents=True)
+            (Path(tmp) / '7/cwd').symlink_to('/work/copy')
+            (Path(tmp) / '7/fd/3').symlink_to('/work/log')
+            (Path(tmp) / '7/fd/4').symlink_to('socket:[1]')
+            self.assertEqual(sorted(rules.open_paths()), ['/work/copy', '/work/log'])
 
 
 if __name__ == '__main__':

@@ -1,8 +1,8 @@
 //! The person's window: keys go to the agent, the agent's screen comes here. The past is in the window's scrollback. Ctrl-] detaches, the agent goes on.
 
 use crate::store::{self, fail, Fail};
+use crate::sys;
 use std::io::{IsTerminal, Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -11,17 +11,11 @@ use std::time::Duration;
 const RESET: &str = "\x1b[<u\x1b[>4;0m\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m\r\n";
 
 fn size() -> [u8; 4] {
-    // SAFETY: winsize is a plain struct, ioctl fills it.
-    let ws = unsafe {
-        let mut ws: libc::winsize = std::mem::zeroed();
-        libc::ioctl(1, libc::TIOCGWINSZ, &mut ws);
-        ws
-    };
-    let (r, c) = if ws.ws_row == 0 { (50u16, 160u16) } else { (ws.ws_row, ws.ws_col) };
+    let (r, c) = sys::window_size().unwrap_or((50, 160));
     [(r >> 8) as u8, r as u8, (c >> 8) as u8, c as u8]
 }
 
-fn frame(to: &Mutex<UnixStream>, kind: u8, data: &[u8]) -> bool {
+fn frame(to: &Mutex<sys::Stream>, kind: u8, data: &[u8]) -> bool {
     let mut f = vec![kind];
     f.extend((data.len() as u32).to_be_bytes());
     f.extend(data);
@@ -44,15 +38,7 @@ pub fn run(handle: &str) -> Result<(), Fail> {
     let hello = serde_json::json!({"op": "attach", "rows": u16::from_be_bytes([rows[0], rows[1]])});
     s.write_all(format!("{hello}\n").as_bytes()).map_err(fail("no_answer"))?;
     let mut screen = s.try_clone().map_err(fail("no_answer"))?;
-    // SAFETY: termios of our own window; the old settings come back on exit.
-    let old = unsafe {
-        let mut old: libc::termios = std::mem::zeroed();
-        libc::tcgetattr(0, &mut old);
-        let mut raw = old;
-        libc::cfmakeraw(&mut raw);
-        libc::tcsetattr(0, libc::TCSANOW, &raw);
-        old
-    };
+    let keyboard = sys::raw_keys();
     let to = Arc::new(Mutex::new(s));
     let sizes = to.clone();
     thread::spawn(move || {
@@ -85,8 +71,7 @@ pub fn run(handle: &str) -> Result<(), Fail> {
         let _ = out.write_all(&buf[..n]).and_then(|_| out.flush());
     }
     let _ = out.write_all(RESET.as_bytes()).and_then(|_| out.flush());
-    // SAFETY: the saved settings are restored.
-    unsafe { libc::tcsetattr(0, libc::TCSANOW, &old) };
+    drop(keyboard);
     println!("Detached. Terminal {handle} keeps working unless its program has ended.");
     Ok(())
 }

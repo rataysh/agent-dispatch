@@ -212,8 +212,26 @@ def run_on(tree):
     return bool(mine), ''
 
 
+PROC = Path('/proc')
+
+
+def names(folder):
+    try:
+        return list(folder.iterdir())
+    except OSError:
+        return []
+
+
 def open_paths():
-    """Working folders and open files of all processes (lsof); None — not known."""
+    """Working folders and open files of all processes: from /proc on Linux, from lsof elsewhere; None — not known."""
+    if (PROC / 'self/fd').is_dir():
+        found = set()
+        for link in (x for pid in PROC.glob('[0-9]*') for x in (pid / 'cwd', pid / 'exe', *names(pid / 'fd'))):
+            try:
+                found.add(os.readlink(link))
+            except OSError:  # the process has ended or belongs to someone else
+                pass
+        return [x for x in found if x.startswith('/')] or None
     try:
         out = subprocess.run(['lsof', '-n', '-P', '-w', '-Fn'], capture_output=True, text=True, errors='replace',
                              timeout=60).stdout

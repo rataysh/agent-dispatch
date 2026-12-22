@@ -14,6 +14,7 @@ import termios
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import testkit
 
@@ -24,6 +25,16 @@ STUBBORN = "trap '' HUP TERM; echo ready; while :; do sleep 0.2; done"
 def alive(pid):
     out = subprocess.run(["/bin/ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
     return bool(out) and not out.startswith("Z")
+
+
+def ports(pid):
+    """Network sockets of a process: from lsof, on Linux from /proc — lsof is often not installed there."""
+    if not Path("/proc/self/fd").is_dir():
+        got = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-i", "-nP"], capture_output=True, text=True)
+        return got.stdout.splitlines()
+    held = {os.readlink(fd) for fd in Path(f"/proc/{pid}/fd").iterdir()}
+    rows = [row for name in ("tcp", "tcp6", "udp", "udp6") for row in Path(f"/proc/{pid}/net/{name}").read_text().splitlines()[1:]]
+    return [row for row in rows if f"socket:[{row.split()[9]}]" in held]
 
 
 def until(check, sec=8.0):
@@ -92,6 +103,15 @@ class AgentTerm(unittest.TestCase):
             self.assertIn("/work", self.screen(h))
         self.assertEqual({t["title"] for t in self.call("terminal", "list")["terminals"]}, {f"tïtle {i}" for i in range(5)})
 
+    def test_shells_people_have(self):
+        for shell in filter(os.path.exists, ("/bin/bash", "/bin/zsh")):
+            with self.subTest(shell), mock.patch.dict(self.env, SHELL=shell):
+                h = self.start("sleep 98 & echo in-$0; exec cat")
+                self.shows(h, f"in-{shell}")
+                t = self.one(h)
+                self.call("terminal", "close", "--terminal", h)
+                self.assertFalse(alive(t["childPid"]))
+
     def test_foreign_session_does_not_leak(self):
         h = self.start('echo "[$ORCA_PANE_KEY$CLAUDECODE]" "$AGENT_TERM_HANDLE"; exec cat')
         self.shows(h, f"[] {h}")
@@ -121,8 +141,9 @@ class AgentTerm(unittest.TestCase):
 
     def test_state_from_the_program_itself(self):
         """Codex and Antigravity: OSC 7501. "Do you understand?" gets an answer, otherwise Antigravity stays silent."""
-        h = self.start(r"""stty -echo; printf '\033]7501;?\033\\'; read -r got; echo "answer: $got" | tr -d '\033'
+        h = self.start(r"""stty -echo; printf '\033]7501;?\033\\asked'; read -r got; echo "answer: $got" | tr -d '\033'
             printf '\033]7501;state=working:app=codex\033\\'; read -r x; printf '\033]7501;state=blocked:app=codex:kind=question\033\\'; cat""")
+        self.shows(h, "asked")  # Enter before the question would be read as the answer
         self.call("terminal", "send", "--terminal", h, "--enter")
         until(lambda: self.state(h) == "working")
         self.assertIn("states=idle,working", self.raw("terminal", "read", "--terminal", h).stdout)
@@ -172,8 +193,7 @@ class AgentTerm(unittest.TestCase):
         h = self.start("exec cat")
         self.assertEqual(stat.S_IMODE(self.dir.stat().st_mode), 0o700)
         self.assertEqual({stat.S_IMODE(p.stat().st_mode) for p in self.dir.iterdir()}, {0o600})
-        got = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(self.one(h)["pid"]), "-i", "-nP"], capture_output=True, text=True)
-        self.assertEqual(got.stdout, "")
+        self.assertEqual(ports(self.one(h)["pid"]), [])
 
     def test_past_lines_are_kept_up_to_the_ceiling(self):
         h = self.start("i=0; while [ $i -lt 3000 ]; do i=$((i+1)); echo línea-$i; done; echo größe; exec cat")

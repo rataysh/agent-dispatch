@@ -7,8 +7,8 @@ If you are Codex: git, builds and the network need commands outside your sandbox
 ## Rules
 
 - Install only what is listed here. Before you install a program or write outside the new folder, say in one line what and where. Your usual permission prompts stay on: do not change permission modes or settings to avoid them.
-- No `curl … | sh`. The only exception is the official Rust installer from [rustup.rs](https://rustup.rs), when there is no Homebrew.
-- **Only the person does these; name them one at a time and wait:** a login, a password (`sudo`, Homebrew, Apple tools), the trust question of Claude Code. Never write the trust record in `~/.claude.json` yourself, never ask for a password or a token.
+- No `curl … | sh`. The only exception is the official Rust installer from [rustup.rs](https://rustup.rs), on Linux or when there is no Homebrew.
+- **Only the person does these; name them one at a time and wait:** a login, a password (`sudo`, so every `apt` or `dnf` command below; Homebrew, Apple tools), the trust question of Claude Code. Never write the trust record in `~/.claude.json` yourself, never ask for a password or a token.
 - Do not touch `~/.claude/settings.json` or `~/.codex`. Nothing here needs it.
 - A check failed: read the error, fix the cause, repeat the check. Failed twice: stop, show the error and what you tried. Do not skip a step and do not report success without its check.
 
@@ -34,11 +34,23 @@ python3 -c 'import sys, tarfile; sys.exit(sys.version_info < (3, 10) or not hasa
 "$SHELL" -lic 'command -v python3 claude cargo'
 ```
 
-- Not `Darwin`: Linux is not tested, Windows does not work. Say so and ask whether to go on.
+- `Darwin` is macOS. `Linux`: the tests and these steps pass on Ubuntu 24.04, but no person has worked with live agents there yet; say so and ask whether to go on. Anything else: Windows does not work, stop.
+
+On macOS:
+
 - No `git`, or macOS asks for developer tools: the person runs `xcode-select --install` and presses Install.
 - Python is not ok (3.9 of macOS): `brew install python`. No `cargo`, or older than 1.78: `brew install rust`.
 - No Homebrew: do not install it. Python — the person downloads it from python.org; Rust — the official installer from rustup.rs.
-- `claude` is missing (you may be running in the desktop app): `brew install --cask claude-code`, then the person runs `claude` once and logs in. Older than 2.1.329: ask to update.
+- `claude` is missing (you may be running in the desktop app): `brew install --cask claude-code`, then the person runs `claude` once and logs in.
+
+On Linux (the commands are for Ubuntu and Debian; elsewhere the same packages under their own names):
+
+- No `git`, `python3` or C compiler (`cc --version`): `sudo apt install git python3 build-essential`.
+- Python is not ok: the distribution is too old for this; stop and say so. Do not replace the system Python.
+- No `cargo`, or older than 1.78 (the package in Ubuntu 24.04 is): the official installer from rustup.rs. Then open a new shell, or run `. "$HOME/.cargo/env"`.
+- `claude` is missing: the person installs it by the [official guide](https://code.claude.com/docs/en/setup), runs `claude` once and logs in.
+
+`claude` is older than 2.1.329: ask to update.
 
 **Check:** `python ok` is printed, and the last line gives three paths. Agents start through this login shell, so a program that only your own shell sees is not enough.
 
@@ -49,17 +61,17 @@ git clone -o core <the link you were given> ~/my-hub
 cd ~/my-hub
 ```
 
-The clone asks for a login: the person logs in to GitHub (`gh auth login`). The folder exists already: do not delete it, ask for another name. Git had no name or email: set the ones the person gave, for this folder only (`git config user.name "…"`, without `--global`).
+The folder exists already: do not delete it, ask for another name. Git had no name or email: set the ones the person gave, for this folder only (`git config user.name "…"`, without `--global`).
 
 ```bash
-sed -i '' 's/agent-dispatch/my-hub/g' hub.json
+sed -i.bak 's/agent-dispatch/my-hub/g' hub.json && rm hub.json.bak
 git commit -am "my hub"
 git init --bare -b main ~/my-hub.git
 git remote add origin ~/my-hub.git
 git push -u origin main
 ```
 
-`origin` here is a folder on this computer: nothing leaves it. On Linux it is `sed -i` without `''`.
+`origin` here is a folder on this computer: nothing leaves it.
 
 **Check:** `python3 tools/dispatch/workshop.py` shows the new name; `git status -sb` shows `main...origin/main`.
 

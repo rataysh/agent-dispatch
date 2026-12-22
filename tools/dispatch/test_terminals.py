@@ -145,6 +145,10 @@ class Build(unittest.TestCase):
         live.unlink()
         self.ready()
         self.assertEqual(self.built(), 2)
+        (self.tool / "src/sys").mkdir()
+        (self.tool / "src/sys/mod.rs").write_text("a file in a folder counts too")
+        self.ready()
+        self.assertEqual(self.built(), 3)
 
     def test_failed_update_keeps_the_working_program(self):
         self.ready()
@@ -153,15 +157,17 @@ class Build(unittest.TestCase):
         self.assertIn("stays as it was", self.ready())
 
     def test_says_what_to_install(self):
-        for err, want in (("error: linker `cc` not found", "xcode-select --install"),
-                          ("error: package `x` cannot be built because it requires rustc 1.90 or newer", "brew upgrade rust"),
-                          ("error: failed to download from `registry index`", "The network is needed"),
-                          ("error: expected item", "expected item")):
-            os.environ["FAKE_CARGO_ERR"] = err
-            with self.subTest(err), self.assertRaisesRegex(terminals.NotBuilt, want):
+        for system, compiler, newer, rust in ((terminals.MAC, "xcode-select --install", "brew upgrade rust", "brew install rust"),
+                                              (terminals.LINUX, "apt install build-essential", "rustup update", "rustup.rs")):
+            for err, want in (("error: linker `cc` not found", compiler),
+                              ("error: package `x` cannot be built because it requires rustc 1.90 or newer", newer),
+                              ("error: failed to download from `registry index`", "The network is needed"),
+                              ("error: expected item", "expected item")):
+                os.environ["FAKE_CARGO_ERR"] = err
+                with self.subTest(err), mock.patch.object(terminals, "INSTALL", system), self.assertRaisesRegex(terminals.NotBuilt, want):
+                    self.ready()
+            with mock.patch.multiple(terminals, cargo=lambda: None, INSTALL=system), self.assertRaisesRegex(terminals.NotBuilt, rust):
                 self.ready()
-        with mock.patch.object(terminals, "cargo", return_value=None), self.assertRaisesRegex(terminals.NotBuilt, "brew install rust"):
-            self.ready()
 
 
 class RealShell(FakeShell):

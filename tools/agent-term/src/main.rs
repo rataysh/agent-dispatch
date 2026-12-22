@@ -3,12 +3,12 @@
 mod attach;
 mod hold;
 mod procs;
-mod pty;
 mod region;
 mod screen;
 mod state;
 mod status;
 mod store;
+mod sys;
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -56,7 +56,7 @@ fn parse(args: &[String]) -> Result<(Vec<&str>, HashMap<&str, &str>), Fail> {
 
 fn new_handle() -> Result<String, Fail> {
     let mut b = [0u8; 8];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).map_err(fail("random"))?;
+    sys::random(&mut b).map_err(fail("random"))?;
     Ok(format!("{}{:016x}", store::PREFIX, u64::from_be_bytes(b)))
 }
 
@@ -71,7 +71,7 @@ fn create(worktree: &str, title: &str, command: &str) -> Result<Value, Fail> {
         .args(["__hold", &handle])
         .env_clear()
         .envs(kept)
-        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("PATH", sys::PATH)
         .env("AGENT_TERM_DIR", &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

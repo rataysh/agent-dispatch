@@ -1,0 +1,78 @@
+# Checks of this repository on Linux and macOS. They only read: no secrets, no publishing.
+# In a person's own hub this does not run: there the checks run before every merge.
+name: check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    if: startsWith(github.event.repository.html_url, 'https://github.com/rataysh/agent-dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Versions
+        run: uname -a; python3 --version; git --version; cargo --version
+      - name: agent-term
+        run: python3 -B -m unittest discover -v tools/agent-term
+      - name: dispatch
+        if: ${{ !cancelled() }}
+        run: python3 -B -m unittest discover tools/dispatch
+      - name: hooks and other tools
+        if: ${{ !cancelled() }}
+        run: |
+          failed=0
+          for folder in .claude/hooks tools/agent-hooks tools/english tools/lab-doctor tools/repo-hygiene tools/retro tools/stack tools/worktree tools/worktree-gc projects/demo; do
+            echo "== $folder"
+            python3 -B -m unittest discover "$folder" || failed=1
+          done
+          python3 -B tools/repo-hygiene/check.py || failed=1
+          exit $failed
+
+  install:
+    if: startsWith(github.event.repository.html_url, 'https://github.com/rataysh/agent-dispatch')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Commands of INSTALL.md, steps 2 and 3
+        run: |
+          git checkout -q -B main
+          git config --global user.name check
+          git config --global user.email check@example.com
+          python3 - > "$RUNNER_TEMP/steps.sh" <<'EOF'
+          import os, re
+          steps = open("INSTALL.md").read().split("\n## 2.")[1].split("\n## 4.")[0]
+          print("\n".join(re.findall(r"```bash\n(.*?)```", steps, re.S)).replace("<the link you were given>", os.environ["GITHUB_WORKSPACE"]))
+          EOF
+          bash -eux "$RUNNER_TEMP/steps.sh"
+          cd ~/my-hub
+          python3 tools/dispatch/workshop.py | tee /dev/stderr | grep -q my-hub
+          git status -sb | grep -qF 'main...origin/main'
+          python3 tools/dispatch/terminals.py check
+      - name: Step 4, the machine (Claude Code is not installed here)
+        run: |
+          cd ~/my-hub
+          tools/lab-doctor/lab-doctor.sh | tee "$RUNNER_TEMP/doctor.txt"
+          ! grep -E '^[^ ]+ +error' "$RUNNER_TEMP/doctor.txt"
+          for name in agent-term python3 hook-contracts hook-guards; do grep -qE "^$name +ok" "$RUNNER_TEMP/doctor.txt"; done

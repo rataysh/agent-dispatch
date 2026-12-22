@@ -4,13 +4,11 @@ use crate::region::Feed;
 use crate::screen::{all_lines, lines, parser, past_for_window, resize, typed, Parser};
 use crate::state::Agent;
 use crate::store::{fail, Fail};
-use crate::{now_ms, procs, pty, store};
+use crate::sys::{self, Stream};
+use crate::{now_ms, procs, store};
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -45,17 +43,7 @@ struct Holder {
 }
 
 pub fn run(handle: &str, order: &Value) -> Result<(), Fail> {
-    // SAFETY: a session of our own: closing the window that started us does not reach here. Signals are awaited by a separate thread.
-    let signals = unsafe {
-        libc::setsid();
-        let mut set: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        [libc::SIGTERM, libc::SIGINT, libc::SIGHUP].iter().for_each(|s| {
-            libc::sigaddset(&mut set, *s);
-        });
-        libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        set
-    };
+    let signals = sys::detach();
     let lock = store::lock(handle).ok_or(("busy", format!("{handle} is already in use")))?;
     let dir = store::enter()?;
     let me = std::env::current_exe().map_err(fail("spawn"))?;
@@ -64,15 +52,14 @@ pub fn run(handle: &str, order: &Value) -> Result<(), Fail> {
         ("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("AGENT_TERM_HANDLE", handle),
         ("AGENT_TERM_DIR", dir.to_str().unwrap_or("")), ("AGENT_TERM_BIN", me.to_str().unwrap_or("")),
     ];
-    let (master, mut child) = pty::spawn(&field("command"), &field("cwd"), &env, ROWS, COLS).map_err(fail("spawn"))?;
+    let (master, mut child) = sys::spawn(&field("command"), &field("cwd"), &env, ROWS, COLS).map_err(fail("spawn"))?;
     let pid = child.id() as i32;
     let start = procs::started(pid);
     let meta = json!({
         "handle": handle, "paneKey": handle, "title": field("title"), "worktreePath": field("cwd"),
         "worktreeId": format!("own::{}", field("cwd")), "pid": std::process::id(), "childPid": pid, "childStart": start, "createdAt": now_ms(),
     });
-    let listener = UnixListener::bind(format!("{handle}.sock")).map_err(fail("socket"))?;
-    std::fs::set_permissions(format!("{handle}.sock"), std::fs::Permissions::from_mode(0o600)).map_err(fail("socket"))?;
+    let listener = sys::listen(&format!("{handle}.sock")).map_err(fail("socket"))?;
     store::write_meta(handle, &meta).map_err(fail("state_dir"))?;
 
     let (input, jobs) = sync_channel::<Job>(64);
@@ -92,9 +79,7 @@ pub fn run(handle: &str, order: &Value) -> Result<(), Fail> {
     });
     let s = h.clone();
     thread::spawn(move || {
-        let mut got = 0;
-        // SAFETY: the signal set is blocked in every thread, only this one waits for it.
-        unsafe { libc::sigwait(&signals, &mut got) };
+        signals.wait();
         s.close();
         std::process::exit(0);
     });
@@ -111,12 +96,7 @@ pub fn run(handle: &str, order: &Value) -> Result<(), Fail> {
 fn ready() {
     println!("{{}}");
     let _ = std::io::stdout().flush();
-    if let Ok(null) = File::options().read(true).write(true).open("/dev/null") {
-        // SAFETY: replacing our own standard streams.
-        (0..3).for_each(|fd| unsafe {
-            libc::dup2(null.as_raw_fd(), fd);
-        });
-    }
+    sys::release_streams();
 }
 
 fn write_jobs(mut to: File, jobs: Receiver<Job>) {
@@ -124,12 +104,6 @@ fn write_jobs(mut to: File, jobs: Receiver<Job>) {
         let _ = to.write_all(&bytes);
         thread::sleep(pause);
     }
-}
-
-fn same_user(s: &UnixStream) -> bool {
-    let (mut uid, mut gid) = (0, 0);
-    // SAFETY: getpeereid writes into two variables; geteuid cannot fail.
-    unsafe { libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid) == 0 && uid == libc::geteuid() }
 }
 
 impl Holder {
@@ -164,8 +138,8 @@ impl Holder {
         }
     }
 
-    fn serve(&self, stream: UnixStream) {
-        if !same_user(&stream) {
+    fn serve(&self, stream: Stream) {
+        if !sys::same_user(&stream) {
             return;
         }
         let Ok(mut out) = stream.try_clone() else { return };
@@ -247,7 +221,7 @@ impl Holder {
     }
 
     /// A person watches and types: first the past (into the scrollback of their window) and the current screen, then the stream as is.
-    fn attach(&self, mut from: BufReader<UnixStream>, mut out: UnixStream, window_rows: u16) {
+    fn attach(&self, mut from: BufReader<Stream>, mut out: Stream, window_rows: u16) {
         let (send, chunks) = sync_channel::<Vec<u8>>(1024);
         let id = {
             let mut live = self.live();
@@ -286,8 +260,8 @@ impl Holder {
                     resize(&mut live.parser, rows, cols);
                     live.feed = Feed::default(); // a new screen has no scroll region
                     drop(live);
-                    pty::resize(&self.master, rows - 1, cols); // a change of size makes the program redraw
-                    pty::resize(&self.master, rows, cols);
+                    sys::resize(&self.master, rows - 1, cols); // a change of size makes the program redraw
+                    sys::resize(&self.master, rows, cols);
                 }
                 _ => break,
             }

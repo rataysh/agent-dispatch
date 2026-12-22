@@ -23,8 +23,12 @@ TOOL = "tools/agent-term"
 BUILT = f"{TOOL}/target/release/agent-term"
 STAMP = "target/release/agent-term.source"  # the sources it was built from
 BUILD_SEC = 600
-NO_RUST = ("no Rust, and it is needed once — to build our own terminal host. Install it: `brew install rust` "
-           "(or rustup from https://rustup.rs) and repeat")
+MAC = {"rust": "`brew install rust` (or rustup from https://rustup.rs)", "newer": "`brew upgrade rust` or `rustup update`",
+       "compiler": "no Apple build tools. Install them: `xcode-select --install`"}
+# The Rust of a Linux distribution is often older than needed: Ubuntu 24.04 has 1.75.
+LINUX = {"rust": "rustup from https://rustup.rs (the package of a distribution may be older than 1.78)", "newer": "`rustup update` (rustup is at https://rustup.rs)",
+         "compiler": "no C compiler, Rust links with it. Install it: `sudo apt install build-essential` (Debian, Ubuntu) or `sudo dnf install gcc` (Fedora)"}
+INSTALL = MAC if sys.platform == "darwin" else LINUX
 EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Elicitation",
           "ElicitationResult", "Stop", "StopFailure", "Interrupt", "SessionEnd")
 HOOK = '[ -z "$AGENT_TERM_BIN" ] || "$AGENT_TERM_BIN" hook'
@@ -67,8 +71,8 @@ class NotBuilt(Exception):
 
 def source(tool: Path) -> str:
     """A fingerprint of the sources: a file's date means nothing after git."""
-    files = [tool / "Cargo.toml", tool / "Cargo.lock", *sorted((tool / "src").glob("*.rs"))]
-    return hashlib.sha256(b"\0".join(p.name.encode() + b"\0" + p.read_bytes() for p in files)).hexdigest()
+    files = [tool / "Cargo.toml", tool / "Cargo.lock", *sorted((tool / "src").rglob("*.rs"))]
+    return hashlib.sha256(b"\0".join(p.relative_to(tool).as_posix().encode() + b"\0" + p.read_bytes() for p in files)).hexdigest()
 
 
 def cargo() -> str | None:
@@ -77,13 +81,17 @@ def cargo() -> str | None:
     return shutil.which("cargo") or next((str(p) for p in usual if os.access(p, os.X_OK)), None)
 
 
+def no_rust() -> str:
+    return f"no Rust, and it is needed once — to build our own terminal host. Install it: {INSTALL['rust']} and repeat"
+
+
 def why_not(err: str) -> str:
     """The reason of a failed build in words: what the machine lacks."""
     low = err.lower()
     if any(x in low for x in ("linker `cc` not found", "xcrun: error", "no developer tools")):
-        return "no Apple build tools. Install them: `xcode-select --install` and repeat"
+        return f"{INSTALL['compiler']} and repeat"
     if "rustc" in low and ("is not supported" in low or "requires rustc" in low or "newer" in low):
-        return "Rust is older than 1.78. Update it: `brew upgrade rust` or `rustup update` and repeat"
+        return f"Rust is older than 1.78. Update it: {INSTALL['newer']} and repeat"
     if any(x in low for x in ("could not resolve host", "failed to download", "download of", "spurious network error", "index.crates.io")):
         return "the libraries did not download from crates.io. The network is needed (once), then repeat"
     return "building agent-term failed: " + (" ".join(err.split())[-500:] or "no explanation")
@@ -92,7 +100,7 @@ def why_not(err: str) -> str:
 def build(tool: Path) -> str:
     program = cargo()
     if not program:
-        raise NotBuilt(NO_RUST)
+        raise NotBuilt(no_rust())
     made_of = source(tool)
     env = {**os.environ, "PATH": os.pathsep.join([str(Path(program).parent), os.environ.get("PATH", "/usr/bin:/bin")])}
     env.pop("CARGO_TARGET_DIR", None)  # the program is looked for only in target of this folder
@@ -155,7 +163,7 @@ def main(argv: list[str]) -> int:
             print(f"done: {ready()}")
         else:
             have = binary()
-            print(have or (missing() if cargo() else NO_RUST))
+            print(have or (missing() if cargo() else no_rust()))
             return 0 if have else 1
     except (NotBuilt, workshop.Broken) as e:
         print(f"terminals: {e}", file=sys.stderr)

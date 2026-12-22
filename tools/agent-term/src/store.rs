@@ -1,12 +1,9 @@
 //! The folder of terminals: each has `<handle>.json` (who it is), `.lock` (held by a living holder), `.sock` (talking to it).
 
-use crate::procs;
+use crate::{procs, sys};
 use serde_json::{json, Value};
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -26,8 +23,7 @@ pub fn enter() -> Result<PathBuf, Fail> {
         Some(d) => PathBuf::from(d),
         None => PathBuf::from(std::env::var_os("HOME").ok_or(("no_home", "HOME is not set".to_string()))?).join(".local/state/agent-term"),
     };
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir).map_err(fail("state_dir"))?;
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(fail("state_dir"))?;
+    sys::private_folder(&dir).map_err(fail("state_dir"))?;
     std::env::set_current_dir(&dir).map_err(fail("state_dir"))?;
     std::env::current_dir().map_err(fail("state_dir"))
 }
@@ -36,16 +32,15 @@ pub fn valid(handle: &str) -> bool {
     handle.strip_prefix(PREFIX).is_some_and(|x| !x.is_empty() && x.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
-/// The holder's lock; None — taken, so the holder is alive. The kernel releases it even after kill -9.
+/// The holder's lock; None — taken, so the holder is alive.
 pub fn lock(handle: &str) -> Option<File> {
-    let f = OpenOptions::new().create(true).truncate(false).write(true).mode(0o600).open(format!("{handle}.lock")).ok()?;
-    // SAFETY: flock(2) on our own open file.
-    (unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0).then_some(f)
+    let f = sys::private_file().truncate(false).write(true).open(format!("{handle}.lock")).ok()?;
+    sys::try_lock(&f).then_some(f)
 }
 
 pub fn write_meta(handle: &str, meta: &Value) -> std::io::Result<()> {
     let tmp = format!("{handle}.tmp");
-    let mut f = OpenOptions::new().create(true).truncate(true).write(true).mode(0o600).open(&tmp)?;
+    let mut f = sys::private_file().truncate(true).write(true).open(&tmp)?;
     f.write_all(meta.to_string().as_bytes())?;
     fs::rename(tmp, format!("{handle}.json"))
 }
@@ -65,7 +60,7 @@ pub fn handles() -> Vec<String> {
 }
 
 pub fn log(line: &str) {
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).mode(0o600).open("agent-term.log") {
+    if let Ok(mut f) = sys::private_file().append(true).open("agent-term.log") {
         let _ = writeln!(f, "{} {line}", crate::now_ms());
     }
 }
@@ -82,12 +77,12 @@ pub fn reap_if_dead(handle: &str) -> bool {
     true
 }
 
-pub fn connect(handle: &str) -> Result<UnixStream, Fail> {
+pub fn connect(handle: &str) -> Result<sys::Stream, Fail> {
     let gone = || ("terminal_not_found", format!("terminal not found: {handle}"));
     if !valid(handle) || reap_if_dead(handle) {
         return Err(gone());
     }
-    let s = UnixStream::connect(format!("{handle}.sock")).map_err(fail("no_answer"))?;
+    let s = sys::Stream::connect(format!("{handle}.sock")).map_err(fail("no_answer"))?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(15)));
     let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
     Ok(s)
