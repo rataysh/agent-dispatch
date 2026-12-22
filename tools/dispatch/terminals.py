@@ -1,11 +1,7 @@
-"""Where agents' terminals live: in Orca (usually) or at our own host tools/agent-term (a trial, off).
+"""Where agents' terminals live: our own host tools/agent-term. Its handles start with `own_`.
 
-New runs — by the key `terminals` in hub.json: `orca` | `own`; the variable UML_TERMINALS is stronger and is enough for one
-`dispatch start`. A running one is found by itself: own handles start with `own_`. Commands and JSON are the same for both.
-
-    python3 tools/dispatch/terminals.py build   # build agent-term; the first start in own mode does the same
+    python3 tools/dispatch/terminals.py build   # build agent-term; the first start does the same
     python3 tools/dispatch/terminals.py check   # is it built; code 1 — no, and what to install
-    python3 tools/dispatch/terminals.py kind    # orca or own
 """
 from __future__ import annotations
 
@@ -32,13 +28,6 @@ INSTALL = MAC if sys.platform == "darwin" else LINUX
 EVENTS = ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Elicitation",
           "ElicitationResult", "Stop", "StopFailure", "Interrupt", "SessionEnd")
 HOOK = '[ -z "$AGENT_TERM_BIN" ] || "$AGENT_TERM_BIN" hook'
-
-
-def kind(hub: Path | None = None) -> str:
-    got = os.environ.get("UML_TERMINALS") or workshop.config(hub).get("terminals", "orca")
-    if got not in workshop.TERMINALS:
-        raise workshop.Broken(f"UML_TERMINALS={got}: only {', '.join(workshop.TERMINALS)}")
-    return got
 
 
 def is_own(handle: str | None) -> bool:
@@ -153,13 +142,11 @@ def for_claude(settings: dict) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if argv not in (["build"], ["check"], ["kind"]):
-        print("terminals: only build, check, kind", file=sys.stderr)
+    if argv not in (["build"], ["check"]):
+        print("terminals: only build, check", file=sys.stderr)
         return 2
     try:
-        if argv == ["kind"]:
-            print(kind())
-        elif argv == ["build"]:
+        if argv == ["build"]:
             print(f"done: {ready()}")
         else:
             have = binary()

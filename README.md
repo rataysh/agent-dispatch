@@ -54,7 +54,7 @@ People who already use Claude Code in a terminal, want several tasks going at on
 - [Claude Code](https://code.claude.com/docs), logged in;
 - Rust 1.78+ and a C compiler, to build the terminal holder once. macOS: `brew install rust`, `xcode-select --install`. Ubuntu, Debian: [rustup](https://rustup.rs) (the package in Ubuntu 24.04 is too old), `sudo apt install build-essential`.
 
-Not needed: Orca, Codex, Antigravity, `gh`. Agents are Claude Code by default, so it is needed even when your own chat is in Codex. The first build downloads a few Rust libraries. Orca is another place for terminals (`"terminals": "orca"` in `hub.json`).
+Not needed: Codex, Antigravity, `gh`. Agents are Claude Code by default, so it is needed even when your own chat is in Codex. The first build downloads a few Rust libraries.
 
 ## Install by hand
 

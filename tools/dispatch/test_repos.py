@@ -31,7 +31,7 @@ class TestMerge(foreign.World):
         self.status(run, needs_owner="the storm's colour · blue/grey · blue")
         self.assertEqual(core.cmd_inbox(self.paths)[1], "**1** · decide · game: the storm's colour → go 1: blue")
         core.cmd_answer(self.sh, self.paths, 1, "go")
-        self.assertIn("as recommended: blue", self.sh.orca_calls(["terminal", "send"])[-1][-3])
+        self.assertIn("as recommended: blue", self.sh.term_calls(["terminal", "send"])[-1][-3])
         sha = self.merge_(run)
         self.assertEqual((self.log("toys")[0], self.log("hub")), ("storm", hub_before))
         self.assertTrue((self.toys / "game/storm.js").is_file(), "the repository's main copy is fast-forwarded")

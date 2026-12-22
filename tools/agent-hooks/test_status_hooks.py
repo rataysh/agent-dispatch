@@ -106,7 +106,12 @@ class StatusGateTests(unittest.TestCase):
         done = 'state: done\nnext: none\nshipped: 1a2b3c4\n'
         self.assertIn('not verified', self.finish(done, 'All done.'))
         self.assertIsNone(self.finish(done, 'Done.\nNot verified: the phone.'))
-        self.assertIn('the phone', (self.tmp / 'reports/r1.md').read_text())
+        report = self.tmp / 'reports/r1.md'
+        self.assertIn('the phone', report.read_text())
+        report.write_text('# My plan\nten steps\n')
+        self.assertIsNone(self.finish(done, 'Done.\nNot verified: none.'))
+        self.assertTrue(report.read_text().startswith('# My plan\nten steps\n'))
+        self.assertIn('Not verified: none.', report.read_text())
 
     def test_needs_owner_form(self):
         base = 'state: active\nnext: x\nneeds_owner: '

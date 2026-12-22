@@ -1,4 +1,4 @@
-"""Starting any model one way: the command and rights of Codex and Antigravity, a researcher, an end without Orca's state."""
+"""Starting any model one way: the command and rights of Codex and Antigravity, a researcher, an end without the agent's own state."""
 import json
 import shlex
 import sys
@@ -21,7 +21,7 @@ class Start(td.Base):
 
     def launch(self, agent="claude", role="lead", **kw):
         run = core.cmd_start(self.sh, self.paths, "demo-a", "Storm", str(self.task), role, agent=agent, **kw)
-        cmd = self.sh.orca_calls(["terminal", "create"])[-1][-2]
+        cmd = self.sh.term_calls(["terminal", "create"])[-1][-2]
         return run, cmd, shlex.split(cmd.split("&& ", 1)[-1])
 
     def value(self, argv, flag):
@@ -112,19 +112,29 @@ class TestResearch(Start):
 class TestWatch(Start):
     def setUp(self):
         super().setUp()
-        self.terms = {"term_1": {"handle": "term_1", "tabId": "tab1", "leafId": "leaf1"}}
+        self.terms = {"own_1": {"handle": "own_1", "paneKey": "tab1:leaf1"}}
         self.seen = {}
 
     def events(self, agent=None, now=1000.0):
         snap = {"terminals": self.terms, "agents": [{"paneKey": "tab1:leaf1", **agent}] if agent else []}
         return core.detect_events(self.paths, snap, self.seen, now)
 
-    def test_done_by_orca_keeps_the_last_message(self):
+    def test_done_by_agent_keeps_the_last_message(self):
         run, _, _ = self.launch("codex")
         out = self.events({"state": "done", "lastAssistantMessage": "**Done**\n- all of it"})
         self.assertIn("agent done", out[0])
-        self.assertEqual((self.paths.state / "reports" / f"{run['run_id']}.md").read_text(), "**Done**\n- all of it\n")
+        self.assertIn("**Done**\n- all of it\n", (self.paths.state / "reports" / f"{run['run_id']}.md").read_text())
         self.assertEqual(self.events({"state": "done"}), [])
+
+    def test_the_agents_own_report_outlives_its_last_message(self):
+        path = self.paths.state / "reports/r9.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("# Plan\nten steps\n")
+        for said in ("Done, see the plan.", "Fixed one more."):
+            core.reports.keep(path, said)
+        self.assertTrue(path.read_text().startswith("# Plan\nten steps\n"))
+        self.assertIn("Fixed one more.", path.read_text())
+        self.assertNotIn("see the plan", path.read_text(), "only the last message is kept")
 
     def test_research_report_is_not_overwritten(self):
         run, _, _ = self.launch("codex", "research")
@@ -132,7 +142,7 @@ class TestWatch(Start):
         self.events({"state": "done", "lastAssistantMessage": "finished"})
         self.assertEqual(Path(run["report"]).read_text(), "the report\n")
 
-    def test_done_by_status_when_orca_knows_nothing(self):
+    def test_done_by_status_when_the_terminal_knows_nothing(self):
         run, _, _ = self.launch("antigravity")
         self.assertEqual(self.events(), [])
         self.write_status(run["run_id"], state="done", nothing_to_ship="report")

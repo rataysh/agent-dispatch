@@ -19,3 +19,6 @@ __pycache__/
 
 # Raw evidence: screenshots, videos, logs (text reports go to git)
 Recordings/
+
+# The built plugin: tools/plugin/build.py
+dist/

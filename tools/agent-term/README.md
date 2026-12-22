@@ -64,7 +64,7 @@ What is missing: a window with tabs, a phone, recovery after a reboot, Windows.
 
 ## In agent-dispatch
 
-The dispatcher uses it when `hub.json` has `"terminals": "own"`, as in the published `agent-dispatch`; with `orca` or without the key — the Orca app, whose six commands and JSON are repeated here. One launch: `UML_TERMINALS=own tools/dispatch/dispatch start …`. A window to an agent: `dispatch attach <run>`.
+The dispatcher keeps all its agents here. A window to an agent: `dispatch attach <run>`.
 
 It is built by itself at the first launch; ahead of time — `python3 tools/dispatch/terminals.py build`. After the sources change it is rebuilt at the next launch when no terminals are left: the program does not change under live ones. The dispatcher keeps the terminals in `<workshop state>/terms`.
 

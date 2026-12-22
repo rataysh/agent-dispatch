@@ -36,19 +36,21 @@ def decide(data: dict) -> str | None:
     path = hooklib.edit_path(data)
     if path and (part := hooklib.protected(path, data)):
         return hooklib.NOT_YOURS.format(part)
-    if path is None or not env.get("UML_HUB") or not (scope or research):
+    if path is None or not env.get("UML_HUB") or not (scope or research or env.get("UML_PLAIN")):
         return None
+    if env.get("UML_PLAIN") and not research and inside(path, env["UML_PLAIN"]):
+        return None  # a project that is an ordinary folder (tools/dispatch/plain.py)
     hub = Path(os.path.realpath(env["UML_HUB"]))
     if hub in path.parents:
         rel = path.relative_to(hub).as_posix()
         mount = hooklib.repo_mount(env)
-        always = () if env.get("UML_BRANCH") else [f"{mount}/{p}" for p in ALWAYS_WRITABLE] if mount else ALWAYS_WRITABLE
+        always = () if env.get("UML_BRANCH") or env.get("UML_PLAIN") else [f"{mount}/{p}" for p in ALWAYS_WRITABLE] if mount else ALWAYS_WRITABLE
         if not research and (rel.startswith("Recordings/") or in_scope(rel, scope, always)):
             return None
     else:
         rel = str(path)
         state = hooklib.state_dir(env)
-        free = [state / "plans", state / "validation", *([state / "problems"] if env.get("UML_BRANCH") else []), tempfile.gettempdir(), "/tmp"]
+        free = [state / "plans", state / "validation", *([state / "problems"] if env.get("UML_BRANCH") or env.get("UML_PLAIN") else []), tempfile.gettempdir(), "/tmp"]
         if env.get("UML_STATUS"):
             free.append(env["UML_STATUS"])
         free += [env["UML_REPORT"]] if env.get("UML_REPORT") else []
@@ -56,7 +58,7 @@ def decide(data: dict) -> str | None:
             return None
     if research:
         return f"{rel}: a researcher may write only the report {env.get('UML_REPORT')} and the status; describe the change in the report"
-    return (f"{rel} is outside your write scope ({', '.join(scope)}). Do not edit it: write in the report \"needed from others\"; "
+    return (f"{rel} is outside your write scope ({', '.join(scope) or env.get('UML_PLAIN')}). Do not edit it: write in the report \"needed from others\"; "
             "a lead who needs it for the task — needs_owner in the status")
 
 

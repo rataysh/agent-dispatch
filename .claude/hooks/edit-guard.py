@@ -21,7 +21,9 @@ TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 def listed(path: Path) -> str | None:
     """repos/<name>/… for a file in the main copy of a repository of repos.json."""
+    import engine
     import repos
+    own = (engine.info(hooklib.HUB) or {}).get("home")  # the person's own folder, if it is a repository too: its texts are the dispatcher's work
     try:
         homes = repos.table(hooklib.HUB).values()
     except repos.Broken:  # a damaged list opens nothing in the workshop itself
@@ -29,7 +31,7 @@ def listed(path: Path) -> str | None:
     for home in homes:
         near = [(name, n.clone) for name, n in home.read.items() if isinstance(n, repos.Neighbour)]
         for name, clone in [(home.repo, home.clone), *near]:
-            if (clone := Path(os.path.realpath(clone))) in path.parents:
+            if (clone := Path(os.path.realpath(clone))) in path.parents and not (own and clone == Path(os.path.realpath(own))):
                 return f"{repos.MOUNT}/{name}/{path.relative_to(clone).as_posix()}"
     return None
 

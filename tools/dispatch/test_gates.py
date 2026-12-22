@@ -13,7 +13,7 @@ import test_dispatch as td  # noqa: E402
 
 class TestStartScope(td.Base):
     def command(self):
-        return self.sh.orca_calls(["terminal", "create"])[-1][-2]
+        return self.sh.term_calls(["terminal", "create"])[-1][-2]
 
     def test_default_and_given_scope_reach_the_agent(self):
         run = self.start()
@@ -29,7 +29,7 @@ class TestStartScope(td.Base):
         for scope in ("only the victory screen", "/etc", "projects/../..", "projects/demo-a/*", "projects/demo-a;x", " , "):
             with self.subTest(scope=scope), self.assertRaisesRegex(core.DispatchError, "--scope"):
                 self.start(scope=scope)
-        self.assertEqual(self.sh.orca_calls(["terminal", "create"]), [])
+        self.assertEqual(self.sh.term_calls(["terminal", "create"]), [])
 
     def test_bad_card_refused(self):
         (self.hub / "projects/demo-a/PROJECT.md").write_text("---\npublish: [prod]\n---\n")
@@ -216,7 +216,7 @@ class TestSilent(td.Base):
         run = self.start()
         t0 = dt.datetime.fromisoformat(run["started"]).timestamp()
         agent = {"paneKey": "tab1:leaf1", "state": "working", "updatedAt": t0 * 1000}
-        snap = {"terminals": {"term_1": {"handle": "term_1", "paneKey": "tab1:leaf1"}}, "agents": [agent]}
+        snap = {"terminals": {"own_1": {"handle": "own_1", "paneKey": "tab1:leaf1"}}, "agents": [agent]}
         seen = {}
 
         def events(minutes):
@@ -236,7 +236,7 @@ class TestSilent(td.Base):
         run = self.start()
         t0 = dt.datetime.fromisoformat(run["started"]).timestamp()
         agent = {"paneKey": "tab1:leaf1", "state": "working", "updatedAt": t0 * 1000}
-        snap = {"terminals": {"term_1": {"handle": "term_1", "paneKey": "tab1:leaf1"}}, "agents": [agent]}
+        snap = {"terminals": {"own_1": {"handle": "own_1", "paneKey": "tab1:leaf1"}}, "agents": [agent]}
         self.write_status(run["run_id"])
         os.utime(self.paths.status / f"{run['run_id']}.md", (t0 + 1800, t0 + 1800))
         self.assertEqual(core.detect_events(self.paths, snap, {}, now=t0 + 1860), [])

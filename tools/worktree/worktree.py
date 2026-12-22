@@ -100,13 +100,13 @@ def add_exclude(repo, entry):
         exclude.write_text(text + ('' if text.endswith('\n') or not text else '\n') + entry + '\n')
 
 
-def new(repo, project, name, base='main', root=None, expect=None):
+def new(repo, project, name, base='main', root=None, expect=None, agent='claude'):
     """Create the light copy; returns {'path', 'branch'} (and 'repo' — the nested repository). Raises Refused with a clear reason."""
     home = repos.home(repo, project)
     if expect and (home.repo if home else 'hub') != expect:
         raise Refused(f'project {project} is no longer there ({expect}): the line of {repos.FILE} changed, repeat')
     if home:
-        return nested.new(sys.modules[__name__], repo, home, name, base, Path(root) if root else worktrees_root())
+        return nested.new(sys.modules[__name__], repo, home, name, base, Path(root) if root else worktrees_root(), agent)
     if not NAME.match(name):
         raise Refused(f'name {name!r}: only a-z 0-9 . _ -, starts with a letter or a digit, up to 63 characters')
     if project != 'hub' and not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]*', project):
@@ -164,9 +164,10 @@ def main(argv=None):
     parser.add_argument('--base', default='main', help='start from this branch (default: main)')
     parser.add_argument('--repo', default=os.getcwd(), help='any checkout of the hub (default: the current folder)')
     parser.add_argument('--expect', help='repository where the project lives by repos.json (hub — here); another one — refused')
+    parser.add_argument('--agent', default='claude', help='whose record of trusted folders to ask: claude or codex')
     args = parser.parse_args(argv)
     try:
-        print(json.dumps(new(Path(args.repo), args.project, args.name, args.base, expect=args.expect), ensure_ascii=False))
+        print(json.dumps(new(Path(args.repo), args.project, args.name, args.base, expect=args.expect, agent=args.agent), ensure_ascii=False))
     except (Refused, repos.Broken) as error:
         print(f'worktree new: {error}', file=sys.stderr)
         return 1

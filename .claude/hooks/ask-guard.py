@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PreToolUse hook (AskUserQuestion) — neither a launched agent nor the dispatcher asks in a window.
 
-Why: an agent in Orca that calls
+Why: an agent in a terminal nobody looks at that calls
 AskUserQuestion stops and waits; nobody can answer it from the command line, only by closing
 the tab. Agents launched by the dispatcher carry ``UML_ROLE`` (tools/dispatch/CONTRACT.md):
 for them the call is denied and the reason tells where the question goes instead — one line

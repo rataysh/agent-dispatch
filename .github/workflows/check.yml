@@ -32,7 +32,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           failed=0
-          for folder in .claude/hooks tools/agent-hooks tools/english tools/lab-doctor tools/repo-hygiene tools/retro tools/stack tools/worktree tools/worktree-gc projects/demo; do
+          for folder in .claude/hooks tools/agent-hooks tools/english tools/lab-doctor tools/plugin tools/repo-hygiene tools/retro tools/stack tools/worktree tools/worktree-gc projects/demo; do
             echo "== $folder"
             python3 -B -m unittest discover "$folder" || failed=1
           done

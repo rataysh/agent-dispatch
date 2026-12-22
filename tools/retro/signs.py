@@ -110,7 +110,7 @@ def program(cmd):
         if not words or SHELL_LIKE.match(words[0]) or words[0].startswith("#"):
             continue
         name = words[0].rsplit("/", 1)[-1]
-        if name in ("git", "npm", "npx", "orca", "dispatch", "wrangler", "gh") and len(words) > 1:
+        if name in ("git", "npm", "npx", "agent-term", "dispatch", "wrangler", "gh") and len(words) > 1:
             sub = [w for w in words[1:] if re.match(r"^[a-z][\w\-]*$", w)]
             name += " " + sub[0] if sub else ""
         elif name in ("python3", "node") and "<<" in part:

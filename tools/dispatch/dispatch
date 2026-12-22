@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, watch, recover, backlog. See README.md."""
+"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, connect, on, off. See README.md."""
 import argparse
 import os
 import sys
@@ -12,6 +12,10 @@ if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog  # noqa: E402
 import cleanup  # noqa: E402
+import connect  # noqa: E402
+import engine  # noqa: E402
+import plain  # noqa: E402
+import switch  # noqa: E402
 import wishes  # noqa: E402
 import dispatch_core as core  # noqa: E402
 
@@ -81,11 +85,23 @@ def main(argv=None) -> int:
     sub.add_parser("recover", help="compare the runs with the live terminals")
     s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
     s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
+    s = sub.add_parser("undo", help="a project without git: what changed in the folder since the run began; --apply brings it back")
+    s.add_argument("run")
+    s.add_argument("--apply", action="store_true")
+    s = sub.add_parser("connect", help="add a project to the list: a folder or a git repository on this machine")
+    s.add_argument("folder")
+    s.add_argument("--name", help="short name; by default from the folder")
+    s.add_argument("--own", action="store_true", help="a repository of the person's own: merge straight into its main branch, card inside it")
+    s.add_argument("--checks", metavar="COMMAND", help="the command that tests the project, or none")
+    sub.add_parser("off", help="the plugin: switch it off, its hooks fall silent, nothing new starts, nothing is deleted")
+    sub.add_parser("on", help="switch it on again, from the same place")
     a = ap.parse_args(argv)
 
     sh, paths = core.Shell(), core.Paths()
     try:
         core.require_dispatcher(a.cmd, vars(a), paths)
+        if not switch.off(paths.state):
+            engine.before(a.cmd)
         if a.cmd == "start":
             if a.request is not None:
                 wishes.require(wishes.load(paths), a.request)
@@ -128,7 +144,7 @@ def main(argv=None) -> int:
             note = core.cmd_stop(sh, paths, a.run)
             print(f"stopped {a.run}" + (f" ({note})" if note else ""))
         elif a.cmd == "clean":
-            snap = core.orca_snapshot(sh)
+            snap = core.snapshot(sh)
             if not a.apply:
                 print("\n".join(cleanup.preview(paths, snap, a.runs)))
                 return 0
@@ -138,7 +154,7 @@ def main(argv=None) -> int:
             if not a.run:
                 raise core.DispatchError("name the run: dispatch merge <run> (or set UML_RUN)")
             done = core.cmd_merge(sh, paths, a.run, a.no_checks, approved=a.approved, outside=a.outside)
-            print(f"sent: {done}" if done.startswith("branch ") else f"merged into main: {done}")
+            print(f"sent: {done}" if done.startswith("branch ") else f"accepted: {done}" if done.startswith("in the folder ") else f"merged into main: {done}")
         elif a.cmd == "watch":
             session = core.read_hook_session() if a.hook_stdin else None
             if a.hook_stdin and not core.read_dispatcher(paths):
@@ -146,12 +162,18 @@ def main(argv=None) -> int:
             return core.cmd_watch(sh, paths, a.timeout, a.interval, session=session)
         elif a.cmd == "recover":
             print("\n".join(core.cmd_recover(sh, paths)))
+        elif a.cmd == "undo":
+            print("\n".join(plain.cmd_undo(sh, paths, a.run, a.apply)))
+        elif a.cmd == "connect":
+            print("\n".join(connect.connect(paths, a.folder, a.name, a.own, a.checks)))
+        elif a.cmd in ("on", "off"):
+            print("\n".join(switch.command(sh, paths, a.cmd == "on")))
         elif a.cmd == "backlog":
             try:
                 print("\n".join(backlog.summary(sh, core.HUB, a.project)))
             except LookupError as e:
                 raise core.DispatchError(str(e))
-    except (core.DispatchError, core.places.Damaged, core.workshop.Broken, core.repos.Broken) as e:
+    except (core.DispatchError, core.places.Damaged, core.workshop.Broken, core.repos.Broken, engine.Refused, connect.Refused) as e:
         print(f"dispatch {a.cmd}: {e}", file=sys.stderr)
         return 1
     return 0

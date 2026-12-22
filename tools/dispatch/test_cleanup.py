@@ -1,4 +1,4 @@
-"""A closed task is cleaned up by itself: real copies and git, a fake Orca."""
+"""A closed task is cleaned up by itself: real copies and git, fake terminals."""
 import io
 import json
 import os
@@ -26,10 +26,10 @@ class TestCleanup(td.MergeBase):
         lsof = mock.patch.object(cleanup.rules, "open_paths", lambda: ["/else", *self.inside])
         lsof.start()
         self.addCleanup(lsof.stop)
-        self.sh.terminals = [{"handle": "term_1", "paneKey": "p1", "worktreePath": str(self.wt)}]
+        self.sh.terminals = [{"handle": "own_1", "paneKey": "p1", "worktreePath": str(self.wt)}]
         self.sh.agents = [{"paneKey": "p1", "kind": "terminal", "state": "done"}]
         with core.edit_run(self.paths, "x") as run:
-            run.update(terminal="term_1", pane="p1", branch="wt/x")
+            run.update(terminal="own_1", pane="p1", branch="wt/x")
         td.git(self.wt, "branch", "-m", "wt/x")
 
     def finish(self, **status):
@@ -38,11 +38,11 @@ class TestCleanup(td.MergeBase):
         self.write_status("x", **{"state": "done", "shipped": "b1", **status})
 
     def sweep(self, **kw):
-        return cleanup.sweep(self.sh, self.paths, core.orca_snapshot(self.sh), now=kw.pop("now", time.time() + LATER),
+        return cleanup.sweep(self.sh, self.paths, core.snapshot(self.sh), now=kw.pop("now", time.time() + LATER),
                              sleep=lambda s: None, **kw)
 
     def closed(self):
-        return len(self.sh.orca_calls(["terminal", "close"]))
+        return len(self.sh.term_calls(["terminal", "close"]))
 
     def test_closed_task_loses_copy_and_terminal(self):
         self.finish()
@@ -86,7 +86,7 @@ class TestCleanup(td.MergeBase):
         real = self.sh.run
 
         def run(argv, **kw):
-            if argv[:3] == ["ORCA", "terminal", "close"]:
+            if argv[:3] == ["AGENT_TERM", "terminal", "close"]:
                 self.inside = []
             return real(argv, **kw)
 
@@ -99,17 +99,27 @@ class TestCleanup(td.MergeBase):
         real = self.sh.run
 
         def run(argv, **kw):
-            if argv[:3] == ["ORCA", "terminal", "close"]:
+            if argv[:3] == ["AGENT_TERM", "terminal", "close"]:
                 return 1, json.dumps({"ok": False, "error": {"code": "terminal_handle_stale", "message": "terminal_handle_stale"}}), ""
             return real(argv, **kw)
 
         with mock.patch.object(self.sh, "run", run):
             self.assertEqual(self.sweep(), {"x": ""})
 
+    def test_run_from_an_earlier_terminal_program_is_closed_and_cleaned(self):
+        """Its handle is not ours: nothing to close, and a copy outside today's folder is still known by the run's record."""
+        self.finish()
+        with core.edit_run(self.paths, "x") as run:
+            run.update(terminal="term_5", pane="tab:leaf")
+        self.sh.terminals, self.sh.agents = [], []
+        with mock.patch.dict("os.environ", {"UML_WORKTREES": str(Path(self.tmp.name) / "new-copies")}):
+            self.assertEqual(self.sweep(), {"x": ""})
+        self.assertEqual((self.wt.exists(), self.closed()), (False, 0))
+
     def test_merge_in_progress_postpones(self):
         self.finish()
         with core.file_lock(self.paths.state / "merge.lock"):
-            cleanup.sweep_if_due(self.sh, self.paths, core.orca_snapshot(self.sh), now=time.time() + LATER)
+            cleanup.sweep_if_due(self.sh, self.paths, core.snapshot(self.sh), now=time.time() + LATER)
         self.assertTrue(self.wt.exists())
         self.assertFalse(cleanup.report_file(self.paths).exists(), "no reason to keep the copy: it tries again")
 
@@ -120,7 +130,7 @@ class TestCleanup(td.MergeBase):
         self.assertEqual(self.sweep(), {})
         self.assertTrue((self.repo / "a.txt").exists())
 
-    def test_unknown_orca_means_nothing_is_removed(self):
+    def test_unknown_terminals_mean_nothing_is_removed(self):
         self.finish()
         self.assertEqual(cleanup.sweep(self.sh, self.paths, None), {})
 
@@ -152,7 +162,7 @@ class TestCleanup(td.MergeBase):
     def test_preview_removes_nothing(self):
         self.finish()
         self.inside = [str(self.wt.resolve())]
-        self.assertIn("remove ", cleanup.preview(self.paths, core.orca_snapshot(self.sh))[0])
+        self.assertIn("remove ", cleanup.preview(self.paths, core.snapshot(self.sh))[0])
         self.assertEqual((self.wt.exists(), self.closed()), (True, 0))
 
 

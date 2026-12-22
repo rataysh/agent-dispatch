@@ -1,5 +1,5 @@
 """Offline tests of the dispatcher hooks: ask-guard, resources, wake.sh,
-hub-hook.sh and tools/dispatch/agent-settings.json. No claude, no Orca, no git writes."""
+hub-hook.sh and tools/dispatch/agent-settings.json. No claude, no terminals, no git writes."""
 import importlib.util
 import json
 import os

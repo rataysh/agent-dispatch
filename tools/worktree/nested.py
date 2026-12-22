@@ -7,6 +7,7 @@
 The agent starts in the hub's part: Claude Code loads the hub's settings, and a .claude/settings.json of the nested
 repository, which could switch hooks off, is never the settings of the session.
 """
+import os
 from pathlib import Path
 
 from fresh import Stale, fresh_base
@@ -60,11 +61,24 @@ def add(made, repo, path, commit, patterns, branch=None):
     must(path, 'read-tree', '-mu', 'HEAD')
 
 
-def new(wt, hub, home, name, base, root):
+def link_skills(wt, hub, home, path):
+    """The project's skills → links in the root of the copy, where the session starts and looks for them. The workshop's skill of the same
+    name stays; a guest's repository gives none: what is written there is not ours."""
+    if home.guest:
+        return
+    for skill in sorted((path / home.where / '.claude' / 'skills').glob('*/SKILL.md')):
+        link = path / '.claude' / 'skills' / skill.parent.name
+        if wt.NAME.match(link.name) and not link.exists():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(os.path.relpath(skill.parent, link.parent))
+            wt.add_exclude(hub, f'/.claude/skills/{link.name}')
+
+
+def new(wt, hub, home, name, base, root, agent='claude'):
     """wt — module worktree (its rules for names and folders). Returns {'path', 'branch', 'repo'}."""
     if not wt.NAME.match(name):
         raise wt.Refused(f'name {name!r}: only a-z 0-9 . _ -, starts with a letter or a digit, up to 63 characters')
-    repos.require_ready(home)
+    repos.require_ready(home, agent)
     path, branch = root / name, wt.BRANCH_PREFIX + name
     if path.exists():
         raise wt.Refused(f'name {name!r} is taken: folder {path} already exists')
@@ -84,6 +98,7 @@ def new(wt, hub, home, name, base, root):
         add(made, hub, path, own, hub_part(wt, home, kind), branch)
         wt.add_exclude(hub, EXCLUDE)
         add(made, home.clone, path / home.mount, commit, folders(wt, home, extra + home.read.get(home.repo, [])), branch)
+        link_skills(wt, hub, home, path)
         for neighbour, paths in home.read.items():
             if isinstance(paths, repos.Neighbour):
                 where = path / repos.MOUNT / neighbour

@@ -1,4 +1,4 @@
-//! agent-term — a holder of terminals for agents: the six Orca commands the dispatcher uses, with the same JSON.
+//! agent-term — a holder of terminals for agents: the commands the dispatcher uses, answers in JSON.
 
 mod attach;
 mod hold;
@@ -16,7 +16,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
 use store::{fail, Fail};
 
-const HELP: &str = "agent-term — terminals for agents, without Orca
+const HELP: &str = "agent-term — terminals for agents, without a window
 
   agent-term list                                       who is running and what it is doing
   agent-term attach <handle>                            watch, scroll back and type; Ctrl-] detaches
@@ -30,7 +30,7 @@ const HELP: &str = "agent-term — terminals for agents, without Orca
 
 The terminal and agent commands answer in JSON. Folder of terminals: AGENT_TERM_DIR or ~/.local/state/agent-term.";
 
-/// The agent gets nothing else from the caller's environment: it holds passes to someone else's Orca pane and Claude session.
+/// The agent gets nothing else from the caller's environment: it holds passes to someone else's terminal and Claude session.
 const KEEP: [&str; 7] = ["HOME", "USER", "LOGNAME", "SHELL", "LANG", "TMPDIR", "SSH_AUTH_SOCK"];
 const FLAGS: [&str; 5] = ["--json", "--enter", "--screen", "--tab", "--focus"];
 

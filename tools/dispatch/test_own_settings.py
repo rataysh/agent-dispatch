@@ -30,7 +30,11 @@ class OwnSettingsTests(unittest.TestCase):
         path.write_text(data if isinstance(data, str) else json.dumps(data))
 
     def agent(self):
-        return json.loads(core.build_settings(core.Paths(self.hub, self.hub), {'kind': 'web'}, None).read_text())
+        """The agent's settings without the hooks of its terminal (terminals.for_claude), which every Claude agent gets."""
+        data = json.loads(core.build_settings(core.Paths(self.hub, self.hub), {'kind': 'web'}, None).read_text())
+        groups = {e: [g for g in gs if g['hooks'][0]['command'] != core.terminals.HOOK] for e, gs in data['hooks'].items()}
+        data['hooks'] = {e: gs for e, gs in groups.items() if gs}
+        return data
 
     def test_without_own_file_only_shared(self):
         (self.hub / 'settings').mkdir()

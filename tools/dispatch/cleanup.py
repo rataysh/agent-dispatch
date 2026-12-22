@@ -138,7 +138,7 @@ def closed_runs(paths, snap: dict, now: float, quiet: float = QUIET_SEC) -> list
             continue
         if rules.run_on(rules.Worktree(where))[1]:
             continue
-        state, agent = core.run_orca_state(run, snap)
+        state, agent = core.agent_state(run, snap)
         if state in ("working", "waiting", "blocked") or now - last_sign(paths, run, agent) < quiet:
             continue
         out.append(run)
@@ -195,7 +195,7 @@ def preview(paths, snap: dict, only: list[str] = ()) -> list[str]:
             continue
         for main, tree, known in parts:
             rules.judge(main, tree, Path(os.getcwd()), time.time(), known, opened, nested=True)
-            if tree.keep == [rules.Keep.IN_USE] and core.run_orca_state(run, snap)[0] != "no terminal":
+            if tree.keep == [rules.Keep.IN_USE] and core.agent_state(run, snap)[0] != "no terminal":
                 tree.keep = []  # it is its own terminal; if it is not, the cleanup stops
         tree = next((t for _, t, _ in parts if t.keep), parts[-1][1])  # one line per copy: the first reason to stay
         tree.size_kb = worktree_gc.size_kb(Path(run["worktree"]))

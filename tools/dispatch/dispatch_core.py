@@ -1,6 +1,6 @@
 """The hub's dispatch core: starting leads in terminals, statuses, "Waiting for you", the merge queue, the watcher.
 
-The agreements are in CONTRACT.md next to this file. Every call to orca and git goes through Shell.run; tests replace it.
+The agreements are in CONTRACT.md next to this file. Every call to agent-term and git goes through Shell.run; tests replace it.
 """
 from __future__ import annotations
 
@@ -18,25 +18,27 @@ import time
 from pathlib import Path
 
 HUB = Path(__file__).resolve().parents[2]
-DEFAULT_ORCA = "/Applications/Orca.app/Contents/Resources/bin/orca"
 ALERT_STATES = ("done", "waiting", "blocked")
-ORCA_SEES_COPY_SEC, ORCA_RETRY_SEC = 30.0, 1.0  # limit and pause while Orca learns about a new copy
 ASK_HOLD_SEC = {"active": 120, None: 600}  # how long a question waits for the end of the turn: the lead goes on / the turn is ending
 RUN_LOCK_WAIT = 330.0  # longer than the longest push in merge
-UNSEEN_SEC = 180  # the terminal is there, but Orca sees no agent in it: account login, a window at start, the program closed
+UNSEEN_SEC = 180  # the terminal is there, but no agent is seen in it: account login, a window at start, the program closed
 SILENT_MIN = 12  # minutes of silence of a working agent before an event; UML_SILENT_MIN overrides
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents  # noqa: E402
+import engine  # noqa: E402
 import gates  # noqa: E402
 import launch  # noqa: E402
 import main_copy  # noqa: E402
 import onto_main  # noqa: E402
 import own_settings  # noqa: E402
 import places  # noqa: E402
+import plain  # noqa: E402
 import policy  # noqa: E402
 import repos  # noqa: E402
+import reports  # noqa: E402
 import speech  # noqa: E402
+import switch  # noqa: E402
 import targets  # noqa: E402
 import terminals  # noqa: E402
 import workshop  # noqa: E402
@@ -67,11 +69,7 @@ FALLBACK_BRIEF = {
 
 
 class DispatchError(Exception):
-    """A clear error for the owner or the dispatcher: printed without a traceback, exit code 1. code — Orca's error code."""
-
-    def __init__(self, text: str, code: str | None = None):
-        super().__init__(text)
-        self.code = code
+    """A clear error for the owner or the dispatcher: printed without a traceback, exit code 1."""
 
 
 class Busy(DispatchError):
@@ -82,11 +80,11 @@ class Busy(DispatchError):
 
 
 class Shell:
-    """The only place that calls outside programs (orca, git, checks, scripts of other agents)."""
+    """The only place that calls outside programs (agent-term, git, checks, scripts of other agents)."""
 
-    def __init__(self, orca_bin: str | None = None):
-        self.orca_bin = orca_bin or os.environ.get("ORCA_BIN") or DEFAULT_ORCA
-        self.terms: Path | None = None  # folder of our own terminals; None — next to the workshop's state
+    def __init__(self, term_bin: str | None = None):
+        self.term_bin = term_bin  # the program of the terminals; None — the built one
+        self.terms: Path | None = None  # folder of the terminals; None — next to the workshop's state
 
     def run(self, argv: list[str], cwd: str | Path | None = None, timeout: float = 120,
             env: dict | None = None) -> tuple[int, str, str]:
@@ -102,25 +100,25 @@ class Shell:
     def git(self, cwd, *args, timeout: float = 300) -> tuple[int, str, str]:
         return self.run(["git", *args], cwd=cwd, timeout=timeout)
 
-    def own_dir(self) -> Path:
+    def terms_dir(self) -> Path:
         return self.terms or terminals.folder()
 
-    def orca(self, *args, timeout: float = 60, own: bool = False) -> dict:
-        """A command to the terminals; own — to our own host (terminals.py): it has the same commands and answers."""
-        name, program, env = "orca", self.orca_bin, None
-        if own:
-            name, program, env = "agent-term", terminals.binary(), {"AGENT_TERM_DIR": str(self.own_dir())}
-            if not program:
-                raise DispatchError(terminals.missing())
-        code, out, err = self.run([program, *args, "--json"], timeout=timeout, env=env)
+    def term_program(self) -> str | None:
+        return self.term_bin or terminals.binary()
+
+    def term(self, *args, timeout: float = 60) -> dict:
+        """A command to the terminals (agent-term): its JSON answer; an error — DispatchError."""
+        program = self.term_program()
+        if not program:
+            raise DispatchError(terminals.missing())
+        code, out, err = self.run([program, *args, "--json"], timeout=timeout, env={"AGENT_TERM_DIR": str(self.terms_dir())})
         try:
             data = json.loads(out) if out.strip() else None
         except ValueError:
             data = None
         if code != 0 or not isinstance(data, dict) or data.get("ok") is False:
             why = (data or {}).get("error") if isinstance(data, dict) else None
-            raise DispatchError(f"{name} {' '.join(args[:2])}: {clip(json.dumps(why, ensure_ascii=False) if why else (err or out), 300)}",
-                                code=why.get("code") if isinstance(why, dict) else None)
+            raise DispatchError(f"agent-term {' '.join(args[:2])}: {clip(json.dumps(why, ensure_ascii=False) if why else (err or out), 300)}")
         return data.get("result") or {}
 
 
@@ -277,12 +275,12 @@ def new_run_id(paths: Paths, project: str, now: dt.datetime | None = None) -> st
     return rid
 
 
-def from_root(settings: dict) -> dict:
+def from_root(settings: dict, root: str = "$CLAUDE_PROJECT_DIR") -> dict:
     """Stack hooks are written for a session in projects/<project>; a project from another repository works from the root of the copy."""
-    return json.loads(json.dumps(settings).replace("$CLAUDE_PROJECT_DIR/../../stacks/", "$CLAUDE_PROJECT_DIR/stacks/"))
+    return json.loads(json.dumps(settings).replace("$CLAUDE_PROJECT_DIR/../../stacks/", f"{root}/stacks/"))
 
 
-def add_settings(paths: Paths, data: dict, card: dict, home: repos.Home | None = None) -> None:
+def add_settings(paths: Paths, data: dict, card: dict, home: repos.Home | None = None, away: bool = False) -> None:
     """Shared settings plus those of the workshop (hub-settings.json) and the stack (kind in PROJECT.md). The stack's command is also in
     the project's .claude/settings.json: Claude Code runs equal commands once."""
     kind = str(card.get("kind") or "")
@@ -291,7 +289,7 @@ def add_settings(paths: Paths, data: dict, card: dict, home: repos.Home | None =
         own_settings.add(data, own_settings.own(paths.hub, "agents"), own_settings.FILE)
         if stack.is_file():
             mine = {k: v for k, v in own_settings.load(stack).items() if k in ("hooks", "permissions")}
-            own_settings.add(data, from_root(mine) if home else mine, str(stack))
+            own_settings.add(data, from_root(mine, "$UML_HUB") if away else from_root(mine) if home else mine, str(stack))
     except own_settings.Broken as e:
         raise DispatchError(f"cannot build the agent's settings: {e}")
 
@@ -313,9 +311,10 @@ def guest_settings(data: dict, home: repos.Home) -> None:
 
 
 def build_settings(paths: Paths, card: dict, dirs: list[str] | None = None, home: repos.Home | None = None,
-                   agent: str = "claude") -> Path:
+                   agent: str = "claude", away: bool = False) -> Path:
     """agent-settings.json + hub-settings.json + stack settings + skillOverrides from skills_off + the agent's folders (permissions.additionalDirectories).
 
+    away — the agent starts in the person's folder, not in the workshop's copy: that folder's settings must not switch our guards off.
     Folders go in the settings, not in --add-dir: the flag shows a trust screen for a new folder, and the agent hangs.
     """
     src = paths.hub / "tools" / "dispatch" / "agent-settings.json"
@@ -325,10 +324,12 @@ def build_settings(paths: Paths, card: dict, dirs: list[str] | None = None, home
         data = json.loads(src.read_text())
     except ValueError as e:
         raise DispatchError(f"{src.name} is not JSON: {e}")
-    add_settings(paths, data, card, home)
+    add_settings(paths, data, card, home, away)
+    if away:
+        data["disableAllHooks"] = False
     if home and home.guest:
         guest_settings(data, home)
-    if agent == "claude" and terminals.kind(paths.hub) == "own":
+    if agent == "claude":
         terminals.for_claude(data)
     off = as_list(card.get("skills_off"))
     if off:  # the value from the shared file wins
@@ -349,12 +350,12 @@ MARKS = ("run", "role", "project", "title", "task", "status", "brief", "branch",
 
 def brief_marks(run: dict, task: str) -> dict:
     """Values of the brief template's marks: one set for lead.md and worker.md (case does not matter)."""
-    proj = run["where"] if run.get("repo") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
-    journal = "$UML_STATE/problems/" if run.get("guest") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
+    proj = run["where"] if run.get("repo") else run["cwd"] if run.get("plain") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
+    journal = "$UML_STATE/problems/" if run.get("guest") or run.get("plain") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
     return {"run": run["run_id"], "role": run["role"], "project": run["project"], "title": run["title"],
             "task": task.strip(), "status": run["status_file"], "brief": run["brief"], "branch": run["branch"],
             "worktree": run["worktree"], "report": run.get("report") or "",
-            "scope": run.get("scope") or f"`{proj}` in your copy `{run['worktree']}` and `{journal}`",
+            "scope": run.get("scope") or (f"`{proj}` and `{journal}`" if run.get("plain") else f"`{proj}` in your copy `{run['worktree']}` and `{journal}`"),
             "done": run.get("done") or ("the report is written and answers the brief" if run["role"] == "research" else
                                         f"the criterion of the brief is met and proved: a commit in branch `{run['branch']}`, "
                                         "the output of the check or a path to the file")}
@@ -377,9 +378,9 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
         body += f"\n\n## Task: {run['title']}\n\n{task.strip()}"
     mount = f"repos/{run['repo']['name']}/" if run.get("repo") else ""
     problems = ("- Problems: in the report itself.\n" if run["role"] == "research" else
-                "- Problems: `$UML_STATE/problems/<YYYY-MM-DD>-" + f"{run['role']}-<short>.md`, not in the project's repository.\n" if run.get("guest") else
+                "- Problems: `$UML_STATE/problems/<YYYY-MM-DD>-" + f"{run['role']}-<short>.md`, not in the project itself.\n" if run.get("guest") or run.get("plain") else
                 f"- Problems: `{mount}work/problems/<YYYY-MM-DD>-{run['role']}-<short>.md` in your copy.\n")
-    where = Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
+    where = run["cwd"] if run.get("plain") else Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
     return (
         f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}\n## Paths\n\n"
         f"- Status (UML_STATUS): `{run['status_file']}` — rewrite it whole: "
@@ -408,12 +409,13 @@ def check_scope(paths: Paths, scope: str, home: repos.Home | None = None) -> lis
     return items
 
 
-def new_copy(sh: Shell, paths: Paths, project: str, run_id: str, base: str, home: repos.Home | None = None) -> dict:
+def new_copy(sh: Shell, paths: Paths, project: str, run_id: str, base: str, home: repos.Home | None = None,
+             agent: str = "claude") -> dict:
     new = paths.hub / "tools" / "worktree" / "new"
     if not new.is_file():
         raise DispatchError("no tools/worktree/new (sparse copies)")
     code, out, err = sh.run([str(new), "--project", project, "--name", run_id, "--base", base,
-                             "--expect", home.repo if home else "hub"], cwd=paths.hub, timeout=600)
+                             "--expect", home.repo if home else "hub", *(["--agent", agent] if home and engine.info(paths.hub) else [])], cwd=paths.hub, timeout=600)
     try:
         wt = json.loads(out)
         return {"worktree": wt["path"], "branch": wt["branch"], **({"repo_copy": wt["repo"]} if "repo" in wt else {})}
@@ -429,22 +431,6 @@ def take_main_copy(sh: Shell, paths: Paths, project: str, run_id: str, base: str
         except main_copy.Busy as e:
             raise DispatchError(str(e))
     return {"worktree": wt["path"], "branch": wt["branch"]}
-
-
-def create_terminal(sh: Shell, wt_path: str, title: str, command: str, clock, sleep, own: bool = False) -> dict:
-    """terminal create; repeated only on selector_not_found: there is surely no terminal, Orca does not see the copy yet."""
-    deadline = clock() + ORCA_SEES_COPY_SEC
-    while True:
-        try:
-            return sh.orca("terminal", "create", "--worktree", f"path:{wt_path}", "--title", title, "--command", command, own=own)
-        except DispatchError as e:
-            if e.code != "selector_not_found":
-                raise
-            if clock() >= deadline:
-                raise DispatchError(f"Orca did not see the copy in {ORCA_SEES_COPY_SEC:.0f} s, no agent started. A new workshop first needs "
-                                    f"`orca repo add --path <its folder>`; "
-                                    f"the copy stays: {wt_path} ({e})", code=e.code) from e
-        sleep(ORCA_RETRY_SEC)
 
 
 def parent_run(paths: Paths) -> dict | None:
@@ -473,8 +459,8 @@ def live_workers(paths: Paths, parent: str | None, project: str) -> list[dict]:
 def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: str, scope: str | None,
             scope_paths: list[str], done: str | None, outside: str | None, parent: dict | None, card: dict,
             task: str, program: tuple[str, str, str | None], show_first: str | None = None,
-            home: repos.Home | None = None) -> tuple[dict, Path]:
-    """The copy, settings, brief and run record — everything before the Orca terminal."""
+            home: repos.Home | None = None, folder: Path | None = None) -> tuple[dict, Path]:
+    """The copy, settings, brief and run record — everything before the terminal."""
     in_main = role == "lead" and card.get("workspace") == "main"
     if role == "worker":
         try:
@@ -482,14 +468,23 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         except policy.Refused as e:
             raise DispatchError(str(e))
     run_id = new_run_id(paths, project)
-    copy = take_main_copy(sh, paths, project, run_id, base) if in_main else new_copy(sh, paths, project, run_id, base, home)
+    try:
+        before = plain.take(paths.state, run_id, folder, load_runs(paths)) if folder else None
+    except plain.Refused as e:
+        raise DispatchError(str(e))
+    copy = take_main_copy(sh, paths, project, run_id, base) if in_main else new_copy(sh, paths, "hub" if folder else project, run_id, base, home, program[0])
+    cwd = str(folder) if folder else copy.get("repo_copy") if engine.info(paths.hub) else None
     if bool(home) != ("repo_copy" in copy):
         raise DispatchError(f"copy {copy['worktree']} is of another repository: project {project} has just changed in {repos.FILE} — repeat")
 
-    settings = build_settings(paths, card, [copy["worktree"], str(paths.state)], home, program[0])
-    run = {"run_id": run_id, "project": project, "title": title, "role": role, **copy, "terminal": None, "pane": None, "orca_session": None,
+    settings = build_settings(paths, card, [copy["worktree"], str(paths.state)], home, program[0], away=bool(cwd))
+    run = {"run_id": run_id, "project": project, "title": title, "role": role, **copy, "terminal": None, "pane": None,
            "started": now_iso(), "state": "starting", "scope_paths": scope_paths, "main_copy": in_main,
            "status_file": str(paths.status / f"{run_id}.md"), "brief": str(paths.briefs / f"{run_id}.md")}
+    if cwd:
+        run["cwd"] = cwd
+    if before:
+        run["plain"] = before
     if home:
         run.update(repo=home.record(), where=home.where)
         if home.guest:
@@ -542,7 +537,7 @@ def run_kind(paths: Paths, run: dict) -> str | None:
 
 def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str, role: str = "lead",
               base: str = "main", scope: str | None = None, done: str | None = None, outside: str | None = None,
-              clock=time.monotonic, sleep=time.sleep, agent: str = "claude", model: str | None = None,
+              agent: str = "claude", model: str | None = None,
               effort: str | None = None, show_first: str | None = None) -> dict:
     if not repos.NAME.fullmatch(project):
         raise DispatchError(f"project name {project[:60]!r}: Latin letters, digits, \".\", \"_\", \"-\", not starting with a dot")
@@ -556,12 +551,21 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
         raise DispatchError(str(e))
     try:
         home = repos.home(paths.hub, project)
+        folder = None if home else plain.table(paths.hub).get(project)
+        if engine.info(paths.hub):
+            switch.require_on(paths.state)
+            if agent == "antigravity":
+                raise repos.Broken("agents here are claude or codex: the guards of antigravity work only in a workshop that is a repository")
+            if project == "hub":
+                raise repos.Broken("the tool itself is changed in its own repository, not here: name one of the person's projects")
+        if folder:
+            folder = plain.prepare(folder, role, scope, base, paths, agent)
         if home:
-            repos.require_ready(home)
+            repos.require_ready(home, agent if engine.info(paths.hub) else "claude")
             if home.agents and agent not in home.agents:
                 raise repos.Broken(f"only {', '.join(home.agents)} may see the code of {home.repo}: another program is another company; "
                                    f"to allow it — agents of this repository in {repos.FILE}, on the owner's word")
-    except repos.Broken as e:
+    except (repos.Broken, plain.Refused, switch.Off) as e:
         raise DispatchError(str(e))
     if project != "hub" and not home and not (paths.hub / "projects" / project).is_dir():
         raise DispatchError(f"no project projects/{project}")
@@ -579,16 +583,15 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     try:
         if role == "worker":
             launch.require_worker(scope, done)
-        scope_paths = [] if role == "research" else check_scope(paths, scope, home) if scope else default_scope(project, card, home)
+        scope_paths = [] if role == "research" or folder else check_scope(paths, scope, home) if scope else default_scope(project, card, home)
         launch.require_scope(scope_paths, project, card, parent, outside, home)
         launch.require_same_repo(role, parent, home)
     except (policy.Refused, repos.Broken) as e:
         raise DispatchError(str(e))
 
-    own = terminals.kind(paths.hub) == "own"
-    if own:
+    if not sh.term_bin:
         try:
-            terminals.ready(paths.hub, sh.own_dir())
+            terminals.ready(paths.hub, sh.terms_dir())
         except terminals.NotBuilt as e:
             raise DispatchError(str(e))
     res = paths.hub / "tools" / "agent-hooks" / "resources.py"
@@ -599,13 +602,19 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
         raise DispatchError(f"not enough resources, the start is postponed: {clip(out + err, 400)}")
 
     # workers — one at a time: the next start sees this one's scope once the record is on disk
-    with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" else contextlib.nullcontext():
+    with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" or folder else contextlib.nullcontext():
+        if folder:
+            try:
+                plain.free(sh, paths, folder)
+            except plain.Refused as e:
+                raise DispatchError(str(e))
         run, settings = new_run(sh, paths, project, title, role, base, scope, scope_paths, done, outside, parent, card, task,
-                                program, show_first, home)
+                                program, show_first, home, folder)
     in_main = run["main_copy"]
 
     try:
-        res = create_terminal(sh, run["worktree"], clip(f"{project}: {title}", 60), agents.command(run, settings, own), clock, sleep, own)
+        res = sh.term("terminal", "create", "--worktree", f"path:{run['worktree']}", "--title", clip(f"{project}: {title}", 60),
+                      "--command", agents.command(run, settings))
     except DispatchError as e:
         run["state"] = "failed"
         run["error"] = str(e)
@@ -619,35 +628,26 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     return run
 
 
-# ---------------------------------------------------------------- Orca: what is alive
+# ---------------------------------------------------------------- terminals: what is alive
 
 
-def orca_snapshot(sh: Shell) -> dict:
-    """{'terminals': {handle: term}, 'agents': [...]}; an Orca error — DispatchError."""
-    terms, agents = [], []
-    usual = terminals.kind()
-    for own in (False, True):
-        if usual == ("own" if own else "orca") or own and terminals.any_own(sh.own_dir()):
-            terms += sh.orca("terminal", "list", "--limit", "500", own=own).get("terminals") or []
-            agents += sh.orca("agent", "list", own=own).get("agents") or []
+def snapshot(sh: Shell) -> dict:
+    """{'terminals': {handle: term}, 'agents': [...]}; an error of agent-term — DispatchError."""
+    if not sh.term_program() and not terminals.any_own(sh.terms_dir()):
+        return {"terminals": {}, "agents": []}  # not built yet: nothing has been started here
+    terms = sh.term("terminal", "list").get("terminals") or []
+    agents = sh.term("agent", "list").get("agents") or []
     return {"terminals": {t.get("handle"): t for t in terms if t.get("handle")}, "agents": agents}
 
 
-def wt_path_of(worktree_id: str | None) -> str:
-    return (worktree_id or "").split("::", 1)[-1]
-
-
-def run_orca_state(run: dict, snap: dict) -> tuple[str, dict | None]:
-    """(state: working|waiting|blocked|done|started|no terminal, the Orca agent or None)."""
+def agent_state(run: dict, snap: dict) -> tuple[str, dict | None]:
+    """(state: working|waiting|blocked|done|started|no terminal, the agent or None). A handle that is not ours is from an earlier program: no terminal."""
     term = snap["terminals"].get(run.get("terminal"))
-    pane = run.get("pane") or (term and term.get("paneKey")) or (term and f"{term.get('tabId')}:{term.get('leafId')}")
-    agent = next((a for a in snap["agents"] if pane and a.get("paneKey") == pane), None)
-    if agent is None and term is not None:
-        agent = next((a for a in snap["agents"] if a.get("kind") == "terminal"
-                      and wt_path_of(a.get("worktreeId")) == run.get("worktree")), None)
     if term is None:
-        return "no terminal", agent
-    if agent and agent.get("state") == "unknown":  # our own host honestly does not know: the program has not reported yet
+        return "no terminal", None
+    pane = run.get("pane") or term.get("paneKey")
+    agent = next((a for a in snap["agents"] if pane and a.get("paneKey") == pane), None)
+    if agent and agent.get("state") == "unknown":  # agent-term honestly does not know: the program has not reported yet
         return "started", agent
     return (agent.get("state") or "?") if agent else "started", agent
 
@@ -656,7 +656,7 @@ def run_live(paths: Paths, run: dict, snap: dict | None) -> bool:
     """The run goes on. A merged one goes on again while its status is active or the agent works."""
     if run.get("state") != "merged":
         return run.get("state") in ACTIVE_RUN_STATES
-    return run_open(run, read_status(paths, run["run_id"])) or bool(snap and run_orca_state(run, snap)[0] == "working")
+    return run_open(run, read_status(paths, run["run_id"])) or bool(snap and agent_state(run, snap)[0] == "working")
 
 
 def run_program(run: dict) -> str:
@@ -680,19 +680,21 @@ def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
     if not runs:
         return [head, "No runs."]
     try:
-        snap, orca_err = orca_snapshot(sh), None
+        snap, term_err = snapshot(sh), None
     except DispatchError as e:
-        snap, orca_err = None, str(e)
+        snap, term_err = None, str(e)
     lines = [head]
     for r in runs:
         live = run_live(paths, r, snap)
         if not (live or show_all):
             continue
         st = read_status(paths, r["run_id"])
-        orca = run_orca_state(r, snap)[0] if snap else "?"
+        agent = agent_state(r, snap)[0] if snap else "?"
         if not live:
-            orca = r.get("state")
-        line = (f"{r['run_id']} · {r['project']} · {r['title']} · agent: {orca} · "
+            agent = r.get("state")
+        elif agent == "no terminal":
+            agent = "its terminal is gone (closed or the machine restarted)"
+        line = (f"{r['run_id']} · {r['project']} · {r['title']} · agent: {agent} · "
                 f"state: {st.get('state') or 'no status'} · next: {st.get('next') or '—'}")
         if not is_none(st.get("needs_owner")):
             line += " · waits for the owner"
@@ -701,38 +703,38 @@ def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
         lines.append(f"{line} · {run_program(r)}")
     if len(lines) == 1:
         lines.append("No runs.")
-    if orca_err:
-        lines.append(f"Orca did not answer: {orca_err}")
+    if term_err:
+        lines.append(f"The terminals did not answer: {term_err}")
     return lines
 
 
 def cmd_send(sh: Shell, paths: Paths, run_id: str, text: str) -> None:
     run = load_run(paths, run_id)
-    if not run.get("terminal"):
+    if not terminals.is_own(run.get("terminal")):
         raise DispatchError(f"run {run_id} has no terminal")
     at = time.time()
-    sh.orca("terminal", "send", "--terminal", run["terminal"], "--text", text, "--enter", own=terminals.is_own(run["terminal"]))
+    sh.term("terminal", "send", "--terminal", run["terminal"], "--text", text, "--enter")
     write_json(paths.sent / f"{run_id}.json", at)  # a file of its own: merge may be writing the run record right now
 
 
 def close_terminal(sh: Shell, run: dict) -> None:
-    if run.get("terminal"):
+    if terminals.is_own(run.get("terminal")):  # another handle is from an earlier program: that terminal is long gone
         try:
-            sh.orca("terminal", "close", "--terminal", run["terminal"], "--tab", own=terminals.is_own(run["terminal"]))
+            sh.term("terminal", "close", "--terminal", run["terminal"])
         except DispatchError as e:
             if not any(gone in str(e).lower() for gone in ("not found", "unknown", "handle_stale")):
                 raise
 
 
 def attach_command(sh: Shell, paths: Paths, run_id: str) -> tuple[list[str], dict]:
-    """A person's window into the agent's terminal: the program and its variables. An Orca terminal opens in Orca itself."""
+    """A person's window into the agent's terminal: the program and its variables."""
     handle = load_run(paths, run_id).get("terminal")
     if not terminals.is_own(handle):
-        raise DispatchError(f"{run_id} works in Orca — open its tab there")
-    program = terminals.binary()
+        raise DispatchError(f"run {run_id} has no terminal")
+    program = sh.term_program()
     if not program:
         raise DispatchError(terminals.missing())
-    return [program, "attach", handle], {"AGENT_TERM_DIR": str(sh.own_dir())}
+    return [program, "attach", handle], {"AGENT_TERM_DIR": str(sh.terms_dir())}
 
 
 def cmd_stop(sh: Shell, paths: Paths, run_id: str, sleep=time.sleep) -> str:
@@ -844,7 +846,7 @@ def cmd_inbox(paths: Paths) -> list[str]:
 
 def answer_text(it: dict, text: str, refused: tuple[list[str], str] | None = None) -> str:
     t = text.strip()
-    if t.lower() == "go" and it.get("go"):
+    if t.lower() in ("go", f"go {it.get('n')}") and it.get("go"):  # "go 1" alone reads as the first of the options
         t = f"yes, do as recommended: {it['go']}"
     elif t.lower() == "skip":
         t = "no, do not do this; go on with the rest"
@@ -1048,6 +1050,8 @@ def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, outs
         card = parse_card(path.read_text()) if path.is_file() else load_card(paths.hub, run["project"])
     checks = card.get("checks")
     if is_none(checks):
+        if home and home.guest and str(checks).lower() == "none" and engine.info(paths.hub):
+            return  # the person said at `connect` that there is nothing to check with; they review the pull request
         raise DispatchError(f"PROJECT.md of project {run['project']} has no checks — merging without a check only with --no-checks")
     code, out, err = sh.run(["/bin/sh", "-c", checks], cwd=folder, timeout=3600)
     if code != 0:
@@ -1060,6 +1064,13 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
     if approved:
         cmd_approve(paths, run_id, "merge", approved)
     run = load_run(paths, run_id)
+    if engine.info(paths.hub):
+        try:
+            switch.require_on(paths.state)
+        except switch.Off as e:
+            raise DispatchError(str(e))
+    if run.get("plain"):
+        return plain.accept(sh, paths, run, no_checks, approved)
     home = merge_home(run, paths.hub)
     wt, branch = repos.folder(run), run["branch"]
     require_shippable(paths, run, approved)
@@ -1142,7 +1153,7 @@ def update_local_main(sh: Shell, hub: Path, trunk: str = "main") -> str:
 
 
 def silent_minutes(paths: Paths, run: dict, agent: dict, now: float) -> int:
-    """How many minutes the agent "works" without a trace: no event in Orca, no write to the status.
+    """How many minutes the agent "works" without a trace: no event of the agent, no write to the status.
 
     Terminal output is no good here: Claude's drawn counter changes it even during an idle wait."""
     marks = [float(agent.get("updatedAt") or 0) / 1000]
@@ -1160,7 +1171,7 @@ def silent_limit() -> int:
         return SILENT_MIN
 
 
-def seen_without_orca(paths: Paths, run: dict, seen: dict, now: float, reason, agent: dict | None = None) -> tuple[str, str | None]:
+def seen_without_agent(paths: Paths, run: dict, seen: dict, now: float, reason, agent: dict | None = None) -> tuple[str, str | None]:
     """The terminal is there, the agent's state is not: (state by the status file, an event or None)."""
     rid = run["run_id"]
     state = (read_status(paths, rid).get("state") or "").split(" ")[0]
@@ -1180,9 +1191,7 @@ def keep_report(paths: Paths, run: dict, message) -> None:
     """The result of an agent without Claude hooks outlives its terminal. For Claude status-gate writes it, for research — the agent."""
     if run.get("agent", "claude") == "claude" or run.get("role") != "lead" or not str(message or "").strip():
         return
-    out = paths.state / "reports" / f"{run['run_id']}.md"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(str(message).strip() + "\n")
+    reports.keep(paths.state / "reports" / f"{run['run_id']}.md", str(message))
 
 
 def awaits_turn(paths: Paths, seen: dict, rid: str, agent: dict | None) -> tuple[bool, bool]:
@@ -1202,8 +1211,7 @@ def screen_reason(sh: Shell, run: dict) -> str:
     """What the terminal waits for: the lines of the choice window above "1. …" on the screen. The agent's last message is no reason."""
     unknown = "waits for an answer in its terminal, the reason on the screen is not recognised — look at the terminal"
     try:
-        term = sh.orca("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60",
-                       own=terminals.is_own(run["terminal"])).get("terminal") or {}
+        term = sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
     except DispatchError:
         return unknown
     lines = [str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or []]
@@ -1223,7 +1231,7 @@ def screen_reason(sh: Shell, run: dict) -> str:
 
 def ask_held(paths: Paths, run: dict | None, snap: dict | None, it: dict, now: float) -> bool:
     """The question can wait: the lead's turn still goes on and is about to end — the question and the end become one event."""
-    if snap is None or run is None or run_orca_state(run, snap)[0] != "working":
+    if snap is None or run is None or agent_state(run, snap)[0] != "working":
         return False
     state = (read_status(paths, it["run"]).get("state") or "").split(" ")[0]
     try:
@@ -1247,7 +1255,7 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
             merged = r.get("state") == "merged"
             if not merged and r.get("state") not in ACTIVE_RUN_STATES:
                 continue
-            st, agent = run_orca_state(r, snap)
+            st, agent = agent_state(r, snap)
             sent, stale = awaits_turn(paths, seen, rid, agent)
             if merged:
                 if not (sent or rid in again or run_live(paths, r, snap)):
@@ -1262,7 +1270,7 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
                     events.append(f"{rid} ({r['project']}): the agent's terminal is gone")
                 continue
             if st == "started" and not merged:
-                st, lost = seen_without_orca(paths, r, seen, now, reason, agent)
+                st, lost = seen_without_agent(paths, r, seen, now, reason, agent)
                 if lost:
                     events.append(lost)
             else:
@@ -1303,13 +1311,13 @@ CLAIM_NOTE = "This chat is the dispatcher. The previous one releases the watcher
 OWNER_WAIT = 30.0  # how long a new dispatcher waits for the previous one's watcher to release the lock
 
 
-def is_claim(prompt) -> bool:
+def is_claim(prompt, hub: Path | None = None) -> bool:
     """The owner's words that make this chat the dispatcher: "/dispatch", "you are the dispatcher", "be the dispatcher",
     "take the dispatcher role"; "ok", "so", "now" may stand before them.
 
     The phrase is at the start of the prompt or of any sentence (after . ! ? or a line break);
     a "?" right after it makes it a question, not an order."""
-    return bool(re.search(rf"(?:^|[.!?\n])\s*(?:/dispatch|{speech.local().any('claim')})(?=$|[\s.,!;:—–-])", str(prompt or ""), re.I))
+    return bool(re.search(rf"(?:^|[.!?\n])\s*(?:/dispatch|{speech.local(hub).any('claim')})(?=$|[\s.,!;:—–-])", str(prompt or ""), re.I))
 
 
 def read_dispatcher(paths: Paths) -> dict | None:
@@ -1423,30 +1431,35 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
     if lock is None:
         return 0
 
+    native = switch.in_claude()
+
     def replaced() -> bool:
+        """This watcher is not needed any more: another dispatcher, or the plugin is switched off."""
+        if switch.off(paths.state) or (native and not switch.in_claude()):
+            return True
         d = read_dispatcher(paths) if session else None
         return bool(d and d["session_id"] != session)
 
     try:
         write_json(paths.watcher, {"session_id": session, "pid": os.getpid(), "since": now_iso()})
         start = clock()
-        orca_fail = 0
+        failed = 0
         while True:
             if replaced():
                 return 0
             seen = read_json(paths.watch_seen, None) or {}
             try:
-                snap = orca_snapshot(sh)
-                orca_fail = 0
+                snap = snapshot(sh)
+                failed = 0
             except DispatchError as e:
-                snap, orca_fail = None, orca_fail + 1
-                if orca_fail == 3 and not seen.get("orca_down"):
-                    seen["orca_down"] = True
+                snap, failed = None, failed + 1
+                if failed == 3 and not seen.get("terminals_down"):
+                    seen["terminals_down"] = True
                     write_json(paths.watch_seen, seen)
-                    print(f"dispatch watch: Orca has not answered 3 times in a row: {e}", file=err)
+                    print(f"dispatch watch: the terminals have not answered 3 times in a row: {e}", file=err)
                     return 2
             if snap is not None:
-                seen.pop("orca_down", None)
+                seen.pop("terminals_down", None)
             events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r))
             write_json(paths.watch_seen, seen)
             cleanup.sweep_if_due(sh, paths, snap, wall())
@@ -1474,17 +1487,16 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
 
 def cmd_recover(sh: Shell, paths: Paths) -> list[str]:
     runs = load_runs(paths)
-    snap = orca_snapshot(sh)
+    snap = snapshot(sh)
     lost, undelivered, starting = [], [], []
     for r in runs:
         rid = r["run_id"]
         st = read_status(paths, rid)
         if run_live(paths, r, snap):
-            orca, _ = run_orca_state(r, snap)
             if r.get("state") == "starting" or not r.get("terminal"):
                 starting.append(f"- {rid} ({r['project']}): the start is not finished — `dispatch stop {rid}` and start again")
-            elif orca == "no terminal":
-                lost.append(f"- {rid} ({r['project']}): no terminal, status: {st.get('state') or 'none'} — "
+            elif agent_state(r, snap)[0] == "no terminal":
+                lost.append(f"- {rid} ({r['project']}): its terminal is gone, status: {st.get('state') or 'none'} — "
                             f"copy {r['worktree']}; `dispatch stop {rid}` or start again")
         if (r.get("state") in ACTIVE_RUN_STATES and not r.get("rejected") and st.get("state") == "done"
                 and is_none(st.get("shipped")) and is_none(st.get("nothing_to_ship"))):
@@ -1494,7 +1506,7 @@ def cmd_recover(sh: Shell, paths: Paths) -> list[str]:
     known = {r.get("terminal") for r in runs}
     active_wt = {r["worktree"]: r["run_id"] for r in runs if run_live(paths, r, snap)}
     strays = [f"- {h} · {t.get('title') or ''} · copy of run {active_wt[t.get('worktreePath')]} — "
-              "the terminal lives under another handle (Orca restarted?)"
+              "the terminal lives under another handle"
               for h, t in snap["terminals"].items() if h not in known and t.get("worktreePath") in active_wt]
     import cleanup
     left = [f"- {rid}: {why}" for rid, why in cleanup.leftovers(paths).items()]

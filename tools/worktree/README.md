@@ -7,7 +7,7 @@ tools/worktree/new --project demo-b --name demo-b-shop          # → {"path": "
 tools/worktree/new --project hub --name hub-hooks --base main
 ```
 
-- Folder — `$UML_WORKTREES/<name>` (by default `<copies>/<name>`), branch — `wt/<name>` from `--base` (by default `main`). Orca finds the copy by path, no registration needed.
+- Folder — `$UML_WORKTREES/<name>` (by default `<copies>/<name>`), branch — `wt/<name>` from `--base` (by default `main`).
 - The base always has fresh `origin/main`: a lagging one gets it by a merge in the new branch (the base itself does not change), a conflict or no connection to origin — refusal.
 - In the copy: root files, `.claude/`, `.agents/` (Antigravity hooks), `tools/`, `work/`, `docs/`, top-level files of `projects/` (`README.md` — project profiles) and `projects/<project>/`, files of `stacks/` and the project's stack `stacks/<kind>/` (the card's `kind`); plus `sparse_extra` and `sparse_read` from the YAML header of `projects/<project>/PROJECT.md` — paths from the repository root (folder or file); a run may write in `sparse_extra`, `sparse_read` it only reads. `hub` — without project folders, with all stacks, its card is `PROJECT.md` in the root.
 - A project from another repository (`repos.json`, [rules](../dispatch/README.md)): a workshop copy without projects, inside `repos/<repository>/` — its repository on branch `wt/<name>` and neighbours without a branch ([nested.py](nested.py)); the JSON also has `repo`. A root project gets the whole repository, a folder one — root files, common folders, itself and `sparse_*`.

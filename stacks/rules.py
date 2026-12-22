@@ -2,7 +2,7 @@
 """SessionStart and SubagentStart hook: puts stacks/<stack>/CLAUDE.md into the context of a project's session.
 
 Why a hook and not `@../../stacks/<stack>/CLAUDE.md`: an import from outside the project folder (and a symlink in
-.claude/rules/) opens "Allow external CLAUDE.md file imports?", and an agent in Orca hangs on it.
+.claude/rules/) opens "Allow external CLAUDE.md file imports?", and an agent hangs on it.
 Usage: rules.py <stack>. Any error: nothing is printed, exit 0.
 """
 import json

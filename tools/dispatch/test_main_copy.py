@@ -54,7 +54,7 @@ class TestMainCopy(td.MergeBase):
         self.assertEqual((self.repo / "a.txt").read_text(), "work\n")
 
     def test_failed_launch_frees_the_copy(self):
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         with self.assertRaises(core.DispatchError):
             self.start()
         self.assertEqual(self.branch(), "main")

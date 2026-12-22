@@ -8,6 +8,7 @@
 of that branch's name on the server (`feature/`, `wt/` by default), `agents` — which programs see its code (only claude by default).
 `main` — the main branch's name, if not main. `clone` — the main copy on this machine (next to the workshop by default); `folder` — the project's folder in its repository ("." — the root, the default); `publish` — which places
 the project's card may open (none by default); `read` — read-only neighbours: a repository or hub → paths.
+`folders` — projects that are ordinary folders, not repositories with a server (plain.py).
 The list is read from the workshop's origin/main, like the cards. Damaged — Broken: someone else's project must not be taken for our own.
 The agent works in a copy of the workshop, the project's repository is inside it: `repos/<repository>/`.
 Check the connection: `python3 tools/dispatch/repos.py` — a line per project, code 1 if something is wrong.
@@ -24,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import trust
 import workshop  # noqa: E402
 
 FILE = "repos.json"
@@ -32,7 +34,7 @@ MAIN = "refs/remotes/origin/main"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:[./][A-Za-z0-9_-]+)*")
 GUEST_ONLY = ("branch", "agents")
-FIELDS = {"repos": {"url": str, "clone": str, "main": str, "guest": bool, "branch": str, "agents": list}, "projects": {"repo": str, "folder": str, "publish": list, "read": dict}}
+FIELDS = {"folders": {"path": str}, "repos": {"url": str, "clone": str, "main": str, "guest": bool, "branch": str, "agents": list}, "projects": {"repo": str, "folder": str, "publish": list, "read": dict}}
 
 
 class Broken(ValueError):
@@ -117,7 +119,7 @@ def parse(text: str, beside: Path) -> dict[str, Home]:
     except ValueError as e:
         raise Broken(f"{FILE}: {e}") from e
     if not isinstance(data, dict) or set(data) - set(FIELDS) or not all(isinstance(v, dict) for v in data.values()):
-        raise Broken(f"{FILE}: an object with repos and projects is needed")
+        raise Broken(f"{FILE}: an object with repos, projects and folders is needed")
     for part, rows in data.items():
         for name, row in rows.items():
             at = f"{FILE}: {part}: {name}"
@@ -177,21 +179,24 @@ def clone_of(name: str, row: dict, beside: Path) -> Path:
 
 
 def table(hub: Path | None = None) -> dict[str, Home]:
-    """The list from the workshop's origin/main; no such branch (a new workshop) — from the copy's file."""
     hub = Path(hub or workshop.HUB)
-    beside = workshop.main_copy(hub).parent
+    return parse(listed(hub), workshop.main_copy(hub).parent)
+
+
+def listed(hub: Path) -> str:
+    """The list from the workshop's origin/main; no such branch (a new workshop) — from the copy's file."""
     if (hub / ".git").exists() and git(hub, "rev-parse", "--verify", "--quiet", f"{MAIN}^{{commit}}").returncode == 0:
-        listed = git(hub, "ls-tree", "--name-only", "--full-tree", MAIN, "--", FILE)
-        if listed.returncode != 0:
-            raise Broken(f"{FILE}: git did not answer: {listed.stderr.strip()[:200]}")
-        if not listed.stdout.strip():
-            return {}
+        there = git(hub, "ls-tree", "--name-only", "--full-tree", MAIN, "--", FILE)
+        if there.returncode != 0:
+            raise Broken(f"{FILE}: git did not answer: {there.stderr.strip()[:200]}")
+        if not there.stdout.strip():
+            return "{}"
         shown = git(hub, "show", f"{MAIN}:{FILE}")
         if shown.returncode != 0:
             raise Broken(f"{FILE}: git did not answer: {shown.stderr.strip()[:200]}")
-        return parse(shown.stdout, beside)
+        return shown.stdout
     own = hub / FILE
-    return parse(own.read_text(encoding="utf-8"), beside) if own.is_file() else {}
+    return own.read_text(encoding="utf-8") if own.is_file() else "{}"
 
 
 def home(hub: Path, project: str) -> Home | None:
@@ -234,34 +239,13 @@ def show(home: Home, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-# ---------------------------------------------------------------- Claude Code trust
-
-
-def trust_record() -> Path:
-    folder = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(folder) / ".claude.json" if folder else Path.home() / ".claude.json"
-
-
-def require_trust(clone: Path, name: str) -> None:
-    """The owner opened this repository in Claude Code and answered that they trust it. The record is only read.
-
-    The agent starts in the workshop's copy, and Claude Code shows no trust screen for a nested repository — so we ask here."""
-    try:
-        known = json.loads(trust_record().read_text(encoding="utf-8")).get("projects") or {}
-    except (OSError, ValueError, AttributeError):
-        known = {}
-    rows = [known.get(p) for p in {str(clone), os.path.realpath(clone)}]
-    if not any(isinstance(r, dict) and r.get("hasTrustDialogAccepted") is True for r in rows):
-        raise Broken(f"repository {name} is not trusted yet in Claude Code. The owner does this once: "
-                     f"`cd {clone} && claude`, answer \"Yes, I trust this folder\", leave (/exit) — and repeat the start")
-
-
-def require_ready(home: Home) -> None:
+def require_ready(home: Home, agent: str = "claude") -> None:
     """Everything that goes into the run's copy is those very repositories, and the owner trusts them."""
     for name, url, clone in ((home.repo, home.url, home.clone),
                              *((n, r.url, r.clone) for n, r in home.read.items() if isinstance(r, Neighbour))):
         require_clone(clone, url, name)
-        require_trust(clone, name)
+        if why := trust.missing(clone, agent):
+            raise Broken(f"repository {name} {why}")
 
 
 def main() -> int:

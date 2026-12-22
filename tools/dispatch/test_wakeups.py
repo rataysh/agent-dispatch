@@ -25,7 +25,7 @@ class TestWatcher(td.Base):
         self.hooks = []
 
     def agent(self, state, msg="Unrelated text of the last answer"):
-        self.sh.terminals = [{"handle": "term_1", "tabId": "tab1", "leafId": "leaf1"}]
+        self.sh.terminals = [{"handle": "own_1", "paneKey": "tab1:leaf1"}]
         self.sh.agents = [{"paneKey": "tab1:leaf1", "state": state, "kind": "terminal", "lastAssistantMessage": msg,
                            "updatedAt": (self.wall0 + self.clock.t) * 1000}]
 
@@ -65,7 +65,7 @@ class TestWatcher(td.Base):
         self.agent("working")
         self.ask()
         seen = {}
-        self.assertEqual(core.detect_events(self.paths, core.orca_snapshot(self.sh), seen), [])
+        self.assertEqual(core.detect_events(self.paths, core.snapshot(self.sh), seen), [])
         core.write_json(self.paths.watch_seen, seen)  # the watcher left on another event
         self.agent("done")
         self.assertIn("new question", self.watch()[1])
@@ -89,14 +89,14 @@ class TestWatcher(td.Base):
         self.assertNotIn("question", self.watch(timeout=400)[1])
 
     def test_permission_window_gives_its_reason(self):
-        real = self.sh.orca_result
+        real = self.sh.term_result
         screen = DIALOG
 
-        def orca(args):
+        def answer(args):
             if args[:2] == ["terminal", "read"]:
                 return {"terminal": {"tail": screen, "source": "screen"}}
             return real(args)
-        self.sh.orca_result = orca
+        self.sh.term_result = answer
         self.agent("waiting")
         err = self.watch()[1]
         self.assertIn("rm -rf build && npm run build", err)

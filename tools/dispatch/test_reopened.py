@@ -23,12 +23,12 @@ class ReopenedBase(td.Base):
         self.write_status(self.rid, state=status)
 
     def agent(self, state, at=None):
-        self.sh.terminals = [{"handle": "term_1", "paneKey": "tab1:leaf1", "worktreePath": "/tmp/wt"}]
+        self.sh.terminals = [{"handle": "own_1", "paneKey": "tab1:leaf1", "worktreePath": "/tmp/wt"}]
         self.sh.agents = [{"paneKey": "tab1:leaf1", "state": state, "kind": "terminal",
                            "updatedAt": (time.time() if at is None else at) * 1000}]
 
     def events(self, now=None):
-        return core.detect_events(self.paths, core.orca_snapshot(self.sh), self.seen, now=now)
+        return core.detect_events(self.paths, core.snapshot(self.sh), self.seen, now=now)
 
     def status(self):
         return "\n".join(core.cmd_status(self.sh, self.paths))
@@ -47,11 +47,11 @@ class TestStatus(ReopenedBase):
         self.agent("done")
         self.assertIn("No runs.", self.status())
 
-    def test_orca_down_active_status_is_still_shown(self):
+    def test_terminals_down_active_status_is_still_shown(self):
         self.merged("active")
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         self.assertIn(f"{self.rid} · demo-a", self.status())
-        self.assertIn("Orca did not answer", self.status())
+        self.assertIn("The terminals did not answer", self.status())
 
     def test_stopped_stays_hidden_whatever_the_status_says(self):
         self.merged("active")
@@ -141,10 +141,10 @@ class TestSend(ReopenedBase):
 
     def test_failed_send_is_not_a_message(self):
         self.merged("done")
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         with self.assertRaises(core.DispatchError):
             core.cmd_send(self.sh, self.paths, self.rid, "more")
-        self.sh.orca_fail = False
+        self.sh.term_fail = False
         self.agent("done", at=time.time() + 1)
         self.assertEqual(self.events(), [])
 
@@ -152,7 +152,7 @@ class TestSend(ReopenedBase):
         self.merged("active")
         self.write_status(self.rid, state="active", needs_owner="question · yes/no · yes")
         core.cmd_inbox(self.paths)
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         with self.assertRaises(core.DispatchError):
             core.cmd_answer(self.sh, self.paths, 1, "go")
 

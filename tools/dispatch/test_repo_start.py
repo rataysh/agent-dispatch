@@ -32,6 +32,19 @@ class TestStart(foreign.World):
         for said in ("The project lives in another repository", "repos/toys/game/PROJECT.md", "`repos/toys/work/problems/"):
             self.assertIn(said, brief)
 
+    def test_agent_sees_the_skills_of_the_project(self):
+        """The session starts in the workshop, so the project's own skills are linked there; the workshop's skill of the same name wins."""
+        self.push(self.toys, "skills", {"game/.claude/skills/film/SKILL.md": "film", "game/.claude/skills/dispatch/SKILL.md": "planted",
+                                        "game/.claude/skills/notes.md": "not a skill"})
+        self.push(self.hub, "own", {".claude/skills/dispatch/SKILL.md": "own"})
+        run = self.start()
+        skills = Path(run["worktree"]) / ".claude/skills"
+        self.assertEqual((skills / "film/SKILL.md").read_text(), "film")
+        self.assertEqual((skills / "film").resolve(), Path(run["repo_copy"]) / "game/.claude/skills/film")  # an edit on the branch is seen at once
+        self.assertEqual((skills / "dispatch/SKILL.md").read_text(), "own")
+        self.assertFalse((skills / "notes.md").exists())
+        self.assertEqual(self.sh.git(Path(run["worktree"]), "status", "--porcelain")[1], "")
+
     def test_stack_hooks_run_from_the_root_of_the_copy(self):
         run = self.start()
         settings = json.loads(next(self.paths.settings.glob("*.json")).read_text())
@@ -53,7 +66,7 @@ class TestStart(foreign.World):
         td.git(self.toys, "remote", "set-url", "--push", "origin", "/elsewhere")
         with self.assertRaisesRegex(core.DispatchError, "origin goes to /elsewhere"):
             self.start()
-        self.assertEqual(self.sh.orca_calls(["terminal", "create"]), [])
+        self.assertEqual(self.sh.term_calls(["terminal", "create"]), [])
         self.assertFalse((self.root / "copies").exists())
 
     def test_card_is_required_and_cannot_widen_the_run(self):

@@ -1,0 +1,52 @@
+# agent-dispatch
+
+One chat runs many others. You give a task to the **dispatcher** chat; it starts an agent for it in a separate terminal, brings you the agent's questions as a numbered list, runs the checks and merges the result. You keep working in your own folders: nothing is added to them.
+
+**Status: an experiment**, one person's working setup. macOS; on Linux nobody has worked with it yet; no Windows.
+
+## Install
+
+Needed: `git`, Python 3.10.12+, 3.11.4+ or 3.12 (`brew install python`; the one that comes with macOS is older), Claude Code. For the first start also Rust 1.78+ and a C compiler, unless your package brings a built terminal holder: `brew install rust`, `xcode-select --install`.
+
+Claude Code:
+
+```text
+claude plugin marketplace add https://github.com/rataysh/agent-dispatch
+claude plugin install agent-dispatch@agent-dispatch
+```
+
+Codex: `codex plugin marketplace add https://github.com/rataysh/agent-dispatch`, then `codex plugin add agent-dispatch@agent-dispatch`. At the next start Codex asks you to review the hooks; without that everything works except the guards and the memory of the dispatcher's chat.
+
+## Use
+
+1. In any chat type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`). This chat is the dispatcher now; other chats stay ordinary.
+2. "Connect ~/Documents/site" — a git repository or an ordinary folder. Open that folder once in Claude Code and answer that you trust it.
+3. Give tasks in plain words. Questions come with numbers: "go 1", "2 — no, the blue one".
+
+| | A git repository with a server | An ordinary folder |
+| --- | --- | --- |
+| Where the agent works | in a separate copy, several at once | in the folder itself, one at a time |
+| The result | a branch; you merge it | already in the folder |
+| The way back | do not merge the branch | a snapshot before the work: "bring it back" |
+
+## Switch off, switch on
+
+`/agent-dispatch:off` and `/agent-dispatch:on`, or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Agents that work at that moment finish and wait. Nothing is deleted; on, it goes on from the same place. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
+
+Even when on, it does nothing in chats that are not the dispatcher.
+
+## Where things are
+
+- **The tool** — the plugin. Updating replaces it; agents that are working keep the version they started with.
+- **Yours** — `~/agent-dispatch`: the list of projects, rules, backlog. It is not a repository and has no address to be sent to; removing the plugin leaves it.
+- **Projects** — where they were.
+- Service files: `~/.local/state/agent-dispatch-plugin` (tasks, answers, snapshots, a local working copy of the tool) and `~/agent-copies/agent-dispatch-plugin` (copies agents work in). Both are readable only by you.
+
+Remove: `claude plugin uninstall agent-dispatch@agent-dispatch`; then delete these folders if you do not need them.
+
+## Safety
+
+- **Agents have your rights.** A Claude agent runs commands, writes files and reads the web without asking and without a sandbox. The guards catch mistakes, not intent. In an ordinary folder it changes your real files; the snapshot is of that folder only.
+- `dispatch merge` runs the project's own checks on your machine.
+- Code goes to Anthropic through Claude Code, and to OpenAI only if you use Codex. The plugin itself sends nothing anywhere; the first build downloads Rust libraries from crates.io.
+- Agents use up your ordinary subscription, faster when several work.

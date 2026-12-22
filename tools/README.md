@@ -5,7 +5,7 @@ Common scripts of the agents. Tools of one project live in `projects/<project>/t
 | Tool | Purpose |
 | --- | --- |
 | [dispatch](dispatch/README.md) | the dispatcher: launching agents in separate terminals, statuses, "Waiting for you" with numbers, "go" consents, the merge queue into `main` with checks, waking the chat |
-| [agent-term](agent-term/README.md) | your own terminal host for agents, instead of Orca |
+| [agent-term](agent-term/README.md) | your own terminal host for agents |
 | [agent-hooks](agent-hooks/README.md) | hooks: what is forbidden to agents and the dispatcher chat, where settings come from, the disk and load check before a launch |
 | [worktree](worktree/README.md) | a sparse copy of the repository for one project |
 | [worktree-gc](worktree-gc/README.md) | cleanup of copies with nothing to lose |
@@ -14,3 +14,4 @@ Common scripts of the agents. Tools of one project live in `projects/<project>/t
 | [retro](retro/README.md) | review of chats over a period: where agents lost time and made mistakes |
 | [english](english/README.md) | for those who change this repository itself: git hooks that keep everything in English; off in your folder |
 | [lab-doctor](lab-doctor/README.md) | what this machine can do; read only |
+| [plugin](plugin/README.md) | builds the plugin for Claude Code and Codex from this repository |

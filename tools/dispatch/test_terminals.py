@@ -1,4 +1,4 @@
-"""Our own terminal host: off by default, commands go where the run lives, and the whole way on a real agent-term."""
+"""Our own terminal host: the build, the settings of agents, and the whole way on a real agent-term."""
 import contextlib
 import io
 import json
@@ -42,29 +42,24 @@ class Routing(Base):
         self.sh.terms = self.paths.state / "terms"
         self.sh.terms.mkdir(parents=True)
 
-    def test_orca_by_default(self):
-        with mock.patch.dict(os.environ):
-            del os.environ["UML_TERMINALS"]
-            self.assertEqual(terminals.kind(self.hub), "orca")
-        run = self.start()
-        core.orca_snapshot(self.sh)
-        self.assertEqual({c[0] for c in self.sh.calls if "terminal" in c}, {"ORCA"})
-        self.assertNotIn("AGENT_TERM_BIN", next(self.paths.settings.iterdir()).read_text())
-        with self.assertRaisesRegex(core.DispatchError, "in Orca"):
-            core.attach_command(self.sh, self.paths, run["run_id"])
+    def test_not_built_yet_and_nothing_started_is_not_an_error(self):
+        self.sh.term_bin = None
+        with mock.patch.dict(os.environ, AGENT_TERM_BIN="/none"):
+            self.assertEqual(core.snapshot(self.sh), {"terminals": {}, "agents": []})
+            (self.sh.terms / "own_1.json").write_text("{}")
+            with self.assertRaisesRegex(core.DispatchError, "is not built"):
+                core.snapshot(self.sh)
 
     def test_not_built_is_said_before_anything_is_made(self):
-        with mock.patch.dict(os.environ, UML_TERMINALS="own", AGENT_TERM_BIN="/none"):
+        self.sh.term_bin = None
+        with mock.patch.dict(os.environ, AGENT_TERM_BIN="/none"):
             with self.assertRaisesRegex(core.DispatchError, "is not built"):
                 self.start()
         self.assertEqual(core.load_runs(self.paths), [])
 
     def test_only_claude_gets_state_hooks(self):
         """The Antigravity adapter would run them too, but never sends the end of a turn: the agent would stay working for ever."""
-        built = self.paths.hub / "agent-term"
-        built.write_text("")
-        built.chmod(0o755)
-        with mock.patch.dict(os.environ, UML_TERMINALS="own", AGENT_TERM_BIN=str(built)), mock.patch.object(self.sh, "orca", return_value={}):
+        with mock.patch.object(self.sh, "term", return_value={}):
             for agent, hooked in (("claude", True), ("codex", False), ("antigravity", False)):
                 for old in self.paths.settings.glob("*"):  # the file name is a hash: equal settings would give no new one
                     old.unlink()
@@ -74,23 +69,18 @@ class Routing(Base):
                 self.assertEqual("AGENT_TERM_BIN" in body, hooked, agent)
                 self.assertEqual('"tui": "default"' in body, hooked, agent)
 
-    def test_codex_keeps_history_only_in_own_terminal(self):
+    def test_codex_keeps_history(self):
         """The full-screen view keeps the past to itself: read would give one screen."""
         run = {"run_id": "r", "agent": "codex", "model": "m", "brief": "b", "worktree": str(self.paths.hub), "role": "research",
                "status_file": "s", "report": "o"}
-        for own in (True, False):
-            self.assertEqual("--no-alt-screen" in core.agents.argv(run, Path("s.json"), own), own)
-
-    def test_unknown_place_is_an_error(self):
-        with mock.patch.dict(os.environ, UML_TERMINALS="tmux"), self.assertRaises(core.workshop.Broken):
-            self.start()
+        self.assertIn("--no-alt-screen", core.agents.argv(run, Path("s.json")))
 
     def test_silent_codex_is_not_an_alarm_but_silent_claude_is(self):
         run = {"run_id": "r", "project": "p", "agent": "codex"}
         unknown = {"state": "unknown"}
         for agent, alarm in (("codex", False), ("claude", True)):
             seen = {"unseen": {"r": 0}}
-            _, lost = core.seen_without_orca(self.paths, {**run, "agent": agent}, seen, 9999, None, unknown)
+            _, lost = core.seen_without_agent(self.paths, {**run, "agent": agent}, seen, 9999, None, unknown)
             self.assertEqual(bool(lost), alarm)
 
 
@@ -170,15 +160,6 @@ class Build(unittest.TestCase):
                 self.ready()
 
 
-class RealShell(FakeShell):
-    """The copy and the resources are fake, the terminals are real; Orca must not be called."""
-
-    def run(self, argv, cwd=None, timeout=120, env=None):
-        if argv[0] == "ORCA":
-            raise AssertionError("Orca was called")
-        return super().run(argv, cwd=cwd, timeout=timeout, env=env)
-
-
 @unittest.skipUnless(shutil.which("cargo") and TOOL.is_dir(), "no cargo — nothing to build with")
 class WholeWay(Base):
     def setUp(self):
@@ -194,18 +175,19 @@ class WholeWay(Base):
         (home / "bin/claude").chmod(0o755)
         (home / ".profile").write_text(f'PATH="{home}/bin:{os.environ["PATH"]}"\n')
         (Path(self.tmp.name) / "wt/projects/demo-a").mkdir(parents=True)
-        os.environ.update(UML_TERMINALS="own", AGENT_TERM_BIN=str(built), HOME=str(home), SHELL="/bin/sh")
-        self.sh = RealShell(wt_path=str(Path(self.tmp.name) / "wt"))
+        os.environ.update(AGENT_TERM_BIN=str(built), HOME=str(home), SHELL="/bin/sh")
+        self.sh = FakeShell(wt_path=str(Path(self.tmp.name) / "wt"))  # the copy and the resources are fake, the terminals are real
+        self.sh.term_bin = None
         self.sh.terms = self.paths.state / "terms"
 
     def event(self, seen, want):
         end = time.monotonic() + 10
         while time.monotonic() < end:
-            got = core.detect_events(self.paths, core.orca_snapshot(self.sh), seen, reason=lambda r: core.screen_reason(self.sh, r))
+            got = core.detect_events(self.paths, core.snapshot(self.sh), seen, reason=lambda r: core.screen_reason(self.sh, r))
             if any(want in e for e in got):
                 return got
             time.sleep(0.05)
-        self.fail(f"no event \"{want}\"; screen: {self.sh.orca('terminal', 'list', own=True)}")
+        self.fail(f"no event \"{want}\"; screen: {self.sh.term('terminal', 'list')}")
 
     def test_question_answer_done_stop(self):
         run, seen = self.start(), {}
@@ -217,8 +199,7 @@ class WholeWay(Base):
         self.event(seen, "agent done — answer: yes, delete")
         argv, env = core.attach_command(self.sh, self.paths, run["run_id"])
         self.assertEqual((argv[1:], env["AGENT_TERM_DIR"]), (["attach", run["terminal"]], str(self.sh.terms)))
-        os.environ["UML_TERMINALS"] = "orca"  # the default is back — the run is still found at our own host
-        self.assertEqual(self.sh.orca("terminal", "list", own=True)["terminals"][0]["title"], "demo-a: Storm")
+        self.assertEqual(self.sh.term("terminal", "list")["terminals"][0]["title"], "demo-a: Storm")
         core.close_terminal(self.sh, run)
         self.assertFalse(terminals.any_own(self.sh.terms))
         core.close_terminal(self.sh, run)  # already closed — not an error
@@ -226,10 +207,10 @@ class WholeWay(Base):
     def test_vanished_terminal_is_reported(self):
         run, seen = self.start(), {}
         self.event(seen, "waiting")
-        info = self.sh.orca("terminal", "list", own=True)["terminals"][0]
+        info = self.sh.term("terminal", "list")["terminals"][0]
         os.kill(info["pid"], 9)
         self.event(seen, "the agent's terminal is gone")
-        self.assertEqual(json.loads(json.dumps(self.sh.orca("agent", "list", own=True))), {"agents": []})
+        self.assertEqual(json.loads(json.dumps(self.sh.term("agent", "list"))), {"agents": []})
         self.assertIsNotNone(run)
 
 

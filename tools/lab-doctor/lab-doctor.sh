@@ -7,11 +7,7 @@ get() { if [ "$(uname -s)" = Darwin ]; then echo "brew install $1"; else echo "i
 say() { printf '%-25s %-8s %s\n' "$1" "$2" "$3"; }
 
 if command -v claude >/dev/null 2>&1; then say claude ok "$(claude --version 2>/dev/null | head -1)"; else say claude missing "Claude Code: code.claude.com"; fi
-ORCA="${ORCA_BIN:-/Applications/Orca.app/Contents/Resources/bin/orca}"
-TERMS="$ROOT/tools/dispatch/terminals.py"
-if [ "$(python3 -B "$TERMS" kind 2>/dev/null)" = own ]; then  # its own terminal host needs no Orca
-  if BUILT=$(python3 -B "$TERMS" check 2>/dev/null); then say agent-term ok "$BUILT"; else say agent-term missing "$BUILT"; fi
-elif [ -x "$ORCA" ]; then say orca ok "$ORCA"; else say orca missing "agents work in its terminals; another place — ORCA_BIN"; fi
+if BUILT=$(python3 -B "$ROOT/tools/dispatch/terminals.py" check 2>/dev/null); then say agent-term ok "$BUILT"; else say agent-term missing "$BUILT"; fi
 if command -v gh >/dev/null 2>&1; then say gh ok "$(gh auth status 2>&1 | grep -m1 'Logged in' | sed 's/^ *//')"; else say gh missing "$(get gh)"; fi
 if ! command -v python3 >/dev/null 2>&1; then say python3 missing "$(get python)"
 elif python3 -c 'import sys, tarfile; sys.exit(sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"))'; then say python3 ok "$(python3 --version 2>&1)"

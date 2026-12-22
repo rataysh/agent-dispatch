@@ -1,0 +1,9 @@
+{
+  "name": "agent-dispatch",
+  "version": "0.2.1",
+  "description": "One chat runs many others: a dispatcher starts an agent per task in its own terminal, brings its questions as a numbered list, checks and merges the result.",
+  "author": { "name": "agent-dispatch" },
+  "homepage": "https://github.com/rataysh/agent-dispatch",
+  "license": "MIT",
+  "keywords": ["agents", "dispatcher", "worktree", "terminal"]
+}

@@ -16,8 +16,7 @@ Refused, nothing more:
   ``proposal_id`` start pass: the tool does not accept a model there.
 
 - Bash of the dispatcher or of a launched agent (an ordinary chat passes) that starts a separate agent past
-  `dispatch start`: `orca agent launch`, `orca orchestration worker-start`, `orca worktree create --agent`,
-  `orca terminal create --command` (the same of `agent-term`) with claude, codex or agy, and these programs themselves (`claude -p`, `codex exec`…).
+  `dispatch start`: `agent-term terminal create --command` with claude, codex or agy, and these programs themselves (`claude -p`, `codex exec`…).
   Such an agent has no record in runs/ and the watcher does not see it.
 
 Bad input exits 0 silently.
@@ -158,17 +157,13 @@ def launch_problem(argv, hooklib):
         return None
     if name in PROGRAMS:
         return None if args and args[0] in PROGRAMS[name] else "{0} directly".format(name)
-    if name not in ("orca", "$ORCA_BIN", "${ORCA_BIN}", "agent-term", "$AGENT_TERM_BIN", "${AGENT_TERM_BIN}"):
+    if name not in ("agent-term", "$AGENT_TERM_BIN", "${AGENT_TERM_BIN}"):
         return None
     sub = tuple(a for a in args if not a.startswith("-"))[:2]
-    if sub in (("agent", "launch"), ("orchestration", "worker-start")):
-        return "orca " + " ".join(sub)
-    if sub == ("worktree", "create") and option(args, "--agent") is not None:
-        return "orca worktree create --agent"
     if sub == ("terminal", "create"):
         inner = hooklib.commands(option(args, "--command") or "")
         if any(launch_problem(a, hooklib) for a, _ in inner):
-            return "orca terminal create with an agent"
+            return "agent-term terminal create with an agent"
     return None
 
 

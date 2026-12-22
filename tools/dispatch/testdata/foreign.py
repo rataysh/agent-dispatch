@@ -1,4 +1,4 @@
-"""A made-up workshop and the project game in a repository of its own, toys: real git, real copies and hooks, a fake Orca."""
+"""A made-up workshop and the project game in a repository of its own, toys: real git, real copies and hooks, fake terminals."""
 import json
 import os
 import shlex
@@ -23,7 +23,7 @@ STACK = json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "c
 
 
 class Shell(td.FakeShell):
-    """Orca is fake, tools/worktree/new and git are real, gh gives the test's answers."""
+    """The terminals are fake, tools/worktree/new and git are real, gh gives the test's answers."""
 
     def __init__(self):
         super().__init__()
@@ -42,6 +42,16 @@ def write(root: Path, files: dict) -> None:
     for name, text in files.items():
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(text, encoding="utf-8")
+
+
+def put_tools(folder: Path) -> None:
+    """The code of the workshop, without its tests."""
+    skip = shutil.ignore_patterns("test*", "__pycache__")
+    for rel in (".claude/hooks", ".claude/settings.json", "tools/dispatch", "tools/worktree", "tools/worktree-gc", "tools/stack", "tools/agent-hooks",
+                "tools/repo-hygiene", "stacks/hook.sh", "stacks/rules.py", "work/_template"):
+        src = REPO / rel
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(src, folder / rel, ignore=skip) if src.is_dir() else shutil.copy2(src, folder / rel)
 
 
 class World(unittest.TestCase):
@@ -86,12 +96,7 @@ class World(unittest.TestCase):
         td.git(self.root, "clone", "-q", str(self.root / f"{name}.git"), name)
         folder = self.root / name
         if tools:
-            skip = shutil.ignore_patterns("test*", "__pycache__")
-            for rel in (".claude/hooks", ".claude/settings.json", "tools/dispatch", "tools/worktree", "tools/worktree-gc", "tools/stack", "tools/agent-hooks",
-                        "tools/repo-hygiene", "stacks/hook.sh", "stacks/rules.py", "work/_template"):
-                src = REPO / rel
-                (folder / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copytree(src, folder / rel, ignore=skip) if src.is_dir() else shutil.copy2(src, folder / rel)
+            put_tools(folder)
             demo.connect(folder)
         write(folder, files)
         self.push(folder, "init")
@@ -118,7 +123,7 @@ class World(unittest.TestCase):
 
     def command(self) -> str:
         """The command that started the last agent."""
-        call = self.sh.orca_calls(["terminal", "create"])[-1]
+        call = self.sh.term_calls(["terminal", "create"])[-1]
         return call[call.index("--command") + 1]
 
     def agent_env(self) -> dict:

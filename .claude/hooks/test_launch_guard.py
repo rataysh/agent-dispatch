@@ -11,11 +11,8 @@ class LaunchGuardTests(HookCase):
     hook = "subagent-model-guard.py"
 
     def test_direct_launches_are_denied_with_the_right_command(self):
-        for cmd in ("orca agent launch --agent codex --model gpt-6.3-astra --prompt x",
-                    "/Applications/Orca.app/Contents/Resources/bin/orca --json agent launch --agent claude",
-                    'orca terminal create --worktree active --command "cd x && UML=1 claude --settings a.json hi"',
-                    "orca terminal create --command=agy", "orca worktree create --name x --agent claude",
-                    "orca orchestration worker-start --agent claude", "claude -p hi",
+        for cmd in ('agent-term terminal create --worktree active --command "cd x && UML=1 claude --settings a.json hi"',
+                    "agent-term terminal create --command=agy", "$AGENT_TERM_BIN terminal create --command codex", "claude -p hi",
                     "target/release/agent-term terminal create --worktree path:. --command 'claude hi'", "nohup codex exec 'hi' &",
                     "cd /tmp && agy -p hi > out.txt", "codex --model x hi", "echo hi | claude --print"):
             with self.subTest(cmd=cmd):
@@ -25,15 +22,15 @@ class LaunchGuardTests(HookCase):
         self.assertIsNotNone(self.bash("codex exec hi", role="lead"))
 
     def test_the_rest_passes(self):
-        for cmd in ("tools/dispatch/dispatch start --project hub --title 'orca agent launch' --task-file t.md --agent codex",
-                    "orca agent list --json", "orca agent read x", "orca terminal create --command 'npm run dev'",
-                    "orca worktree create --name x", "orca agent launch --help", "codex --version", "codex features list",
+        for cmd in ("tools/dispatch/dispatch start --project hub --title 'claude -p' --task-file t.md --agent codex",
+                    "agent-term agent list --json", "agent-term terminal read --terminal x", "agent-term terminal create --command 'npm run dev'",
+                    "agent-term terminal create --help", "codex --version", "codex features list",
                     "agy models", "claude mcp list", "grep -r 'claude -p' docs", "git commit -m 'codex exec'"):
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd, role=None, session="D"))
 
     def test_owner_chats_pass(self):
-        self.assertIsNone(self.bash("orca agent launch --agent codex", role=None))
+        self.assertIsNone(self.bash("codex exec hi", role=None))
         self.assertIsNone(self.call({}, "lead", raw="{"))
 
 

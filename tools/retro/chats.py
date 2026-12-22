@@ -64,22 +64,27 @@ def folder_name(path):
     return re.sub(r"[^A-Za-z0-9]", "-", str(path).rstrip("/"))
 
 
+def copies_names():
+    """Names of the folders where runs' copies are or were."""
+    return [folder_name(d) for d in workshop.copies_dirs()]
+
+
 def workshop_dirs(base):
     """Folders of the workshop's chats. The name is the path where every character except letters and digits became "-".
 
     Other folders are not opened at all; probes of the dispatcher (…-probe…) are not work and are left out too.
     """
-    main, orca = folder_name(workshop.main_copy()), folder_name(workshop.copies_dir())
+    main, copies = folder_name(workshop.main_copy()), copies_names()
     try:
         clones = sorted({folder_name(home.clone) for home in repos.table().values()})
     except repos.Broken:
         clones = []
     out = []
     for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-        mine = (name in (main, orca) or name.startswith((main + "--claude-worktrees-", main + "-projects-",
-                                                         main + "-tools", orca + "-"))
+        mine = (name in (main, *copies) or name.startswith((main + "--claude-worktrees-", main + "-projects-",
+                                                         main + "-tools", *(c + "-" for c in copies)))
                 or name in clones or name.startswith(tuple(c + "--claude-worktrees-" for c in clones)))
-        if mine and not name.startswith(orca + "-probe"):
+        if mine and not name.startswith(tuple(c + "-probe" for c in copies)):
             out.append(os.path.join(base, name))
     return out
 

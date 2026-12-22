@@ -40,8 +40,8 @@ class Spend:
 
 def run_of(folder):
     """The dispatcher run by the folder of its copy: <copies folder>-<project>-<MMDD>-<HHMMSS>."""
-    name, copies = os.path.basename(folder), chats.folder_name(chats.workshop.copies_dir())
-    return RUN.match(name[len(copies):]) if name.startswith(copies) else None
+    name = os.path.basename(folder)
+    return next((m for c in chats.copies_names() if name.startswith(c) and (m := RUN.match(name[len(c):]))), None)
 
 
 def group_spend(found):

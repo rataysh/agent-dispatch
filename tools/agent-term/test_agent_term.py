@@ -60,7 +60,7 @@ class AgentTerm(unittest.TestCase):
         self.dir, self.work = Path(tmp.name) / "terms", Path(tmp.name) / "work"
         self.work.mkdir()
         self.env = {"HOME": tmp.name, "PATH": os.environ["PATH"], "SHELL": "/bin/sh", "AGENT_TERM_DIR": str(self.dir),
-                    "ORCA_PANE_KEY": "foreign", "CLAUDECODE": "1"}
+                    "OTHER_PANE_KEY": "foreign", "CLAUDECODE": "1"}
         self.addCleanup(self.close_all)
 
     def close_all(self):
@@ -113,7 +113,7 @@ class AgentTerm(unittest.TestCase):
                 self.assertFalse(alive(t["childPid"]))
 
     def test_foreign_session_does_not_leak(self):
-        h = self.start('echo "[$ORCA_PANE_KEY$CLAUDECODE]" "$AGENT_TERM_HANDLE"; exec cat')
+        h = self.start('echo "[$OTHER_PANE_KEY$CLAUDECODE]" "$AGENT_TERM_HANDLE"; exec cat')
         self.shows(h, f"[] {h}")
 
     def test_program_gets_cursor_position(self):

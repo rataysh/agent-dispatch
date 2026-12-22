@@ -1,0 +1,49 @@
+"""Has the person trusted a folder in the agent's program. The records are only read: the person answers the program's own question.
+
+An agent starts in a terminal nobody looks at: a trust screen there would hang it, so we ask before the start.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+
+
+def claude_record() -> Path:
+    folder = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(folder) / ".claude.json" if folder else Path.home() / ".claude.json"
+
+
+def in_claude(folder: Path) -> bool:
+    try:
+        known = json.loads(claude_record().read_text(encoding="utf-8")).get("projects") or {}
+    except (OSError, ValueError, AttributeError):
+        known = {}
+    rows = [known.get(p) for p in {str(folder), os.path.realpath(folder)}]
+    return any(isinstance(r, dict) and r.get("hasTrustDialogAccepted") is True for r in rows)
+
+
+def in_codex(folder: Path) -> bool:
+    """`[projects."<folder>"]` with trust_level = "trusted" in Codex's config.toml. Read by lines: Python 3.10 has no TOML."""
+    try:
+        text = (Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "config.toml").read_text(encoding="utf-8")
+    except OSError:
+        return False
+    here, names = False, {str(folder), os.path.realpath(folder)}
+    for line in text.splitlines():
+        if line.lstrip().startswith("["):
+            m = re.fullmatch(r"""\s*\[projects\.(["'])(.+)\1\]\s*(?:#.*)?""", line)
+            here = bool(m and m[2] in names)
+        elif here and re.match(r"""\s*trust_level\s*=\s*["']trusted["']""", line):
+            return True
+    return False
+
+
+def missing(folder: Path, agent: str = "claude") -> str:
+    """'' — trusted; otherwise what the person does once."""
+    if agent == "antigravity" or (in_codex if agent == "codex" else in_claude)(folder):
+        return ""  # antigravity gets the folder as trusted in its own settings of the run
+    program, answer = ("Codex", "Yes, continue") if agent == "codex" else ("Claude Code", "Yes, I trust this folder")
+    return (f"is not trusted yet in {program}. The owner does this once: `cd {folder} && {agent}`, answer \"{answer}\", "
+            "leave (/exit) — and repeat the start")

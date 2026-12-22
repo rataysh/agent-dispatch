@@ -18,7 +18,8 @@ prints it after compaction):
 - a lead's ``state: done`` needs ``shipped: <commit>``, ``nothing_to_ship: <why>`` or an open
   ``needs_owner``; a named commit must be the one ``dispatch merge`` wrote into the run or be in
   origin/main (a direct push is fine), and its last message needs "not verified: …". The last message of a finished
-  lead is kept in ``$UML_STATE/reports/<run>.md``, so the result survives a closed terminal.
+  lead is kept in ``$UML_STATE/reports/<run>.md``, so the result survives a closed terminal. A report the agent wrote there itself
+  stays whole: the message goes under it (tools/dispatch/reports.py).
 
 The words "do", "none" and "not verified" are also known in the languages of the workshop (tools/dispatch/speech.py).
 No stamp (hook added mid-session) → only the content is checked. Bad input never blocks.
@@ -37,6 +38,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402  puts tools/dispatch on the path
+import reports  # noqa: E402
 import speech  # noqa: E402
 
 FIELDS = ("state", "next")
@@ -110,9 +112,7 @@ def shipped_problem(shipped: str, env) -> str | None:
 def keep_report(env, message) -> None:
     if not isinstance(message, str) or not message.strip() or not env.get("UML_RUN"):
         return
-    state = hooklib.state_dir(env)
-    (state / "reports").mkdir(parents=True, exist_ok=True)
-    (state / "reports" / f"{env['UML_RUN']}.md").write_text(message.strip() + "\n", encoding="utf-8")
+    reports.keep(hooklib.state_dir(env) / "reports" / f"{env['UML_RUN']}.md", message)
 
 
 def problem(status: str, started: float | None, role: str = "lead", message=None) -> str | None:

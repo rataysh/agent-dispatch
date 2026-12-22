@@ -1,4 +1,4 @@
-"""The whole way of a run: a conditional "go", the owner's refusal, a fresh base, racing writers, the CLI; the watcher's events are in test_wakeups.py. State is temporary, Orca is fake, git is real."""
+"""The whole way of a run: a conditional "go", the owner's refusal, a fresh base, racing writers, the CLI; the watcher's events are in test_wakeups.py. State is temporary, the terminals are fake, git is real."""
 import json
 import subprocess
 import sys
@@ -52,7 +52,7 @@ class TestAnswerSaysNoConsent(td.MergeBase):
         core.cmd_inbox(self.paths)
 
     def sent(self):
-        c = self.sh.orca_calls(["terminal", "send"])[-1]
+        c = self.sh.term_calls(["terminal", "send"])[-1]
         return c[c.index("--text") + 1]
 
     def test_go_is_delivered_without_consent_and_merge_waits(self):
@@ -85,7 +85,7 @@ class TestRejected(td.MergeBase):
         self.commit(self.wt, "b.txt", "b\n")
         self.write_status("x", state="done", needs_owner="merge the demo · merge or changes · merge")
         core.cmd_inbox(self.paths)
-        self.sh.terminals = [{"handle": "term_1", "worktreePath": str(self.wt)}]
+        self.sh.terminals = [{"handle": "own_1", "worktreePath": str(self.wt)}]
 
     def recover(self):
         return "\n".join(core.cmd_recover(self.sh, self.paths))
@@ -218,7 +218,7 @@ class TestMergeRace(td.MergeBase):
 
 
 class TestWholeWay(td.MergeBase):
-    """Start → question → answer → merge → refusal → recovery: CLI commands, real copies and git, a fake Orca."""
+    """Start → question → answer → merge → refusal → recovery: CLI commands, real copies and git, fake terminals."""
 
     def setUp(self):
         super().setUp()
@@ -234,16 +234,16 @@ class TestWholeWay(td.MergeBase):
         td.git(self.repo, "push", "origin", "main")
         (self.paths.runs / "x.json").unlink()
         root = Path(self.tmp.name)
-        self.orca = root / "orca"
+        self.program = root / "agent-term"
         self.terms = root / "terms.json"
         self.terms.write_text("[]")
-        self.orca.write_text(f"""#!{sys.executable}
+        self.program.write_text(f"""#!{sys.executable}
 import json, sys
 p, a = {str(self.terms)!r}, sys.argv[1:]
 t = json.load(open(p))
 if a[:2] == ["terminal", "create"]:
     n = len(t) + 1
-    t.append({{"handle": f"t{{n}}", "paneKey": f"p{{n}}"}})
+    t.append({{"handle": f"own_{{n}}", "paneKey": f"p{{n}}"}})
     json.dump(t, open(p, "w"))
     r = {{"terminal": t[-1]}}
 elif a[:2] == ["terminal", "list"]:
@@ -254,10 +254,10 @@ else:
     r = {{}}
 print(json.dumps({{"ok": True, "result": r}}))
 """)
-        self.orca.chmod(0o755)
+        self.program.chmod(0o755)
 
     def cli(self, *args, code=0):
-        env = {"UML_STATE": str(self.paths.state), "ORCA_BIN": str(self.orca), "PATH": "/usr/bin:/bin", "HOME": self.tmp.name,
+        env = {"UML_STATE": str(self.paths.state), "AGENT_TERM_BIN": str(self.program), "PATH": "/usr/bin:/bin", "HOME": self.tmp.name,
                "UML_WORKTREES": str(Path(self.tmp.name) / "copies")}
         p = subprocess.run([sys.executable, "-B", str(self.repo / "tools/dispatch/dispatch"), *args], cwd=self.repo,
                            capture_output=True, text=True, env=env)

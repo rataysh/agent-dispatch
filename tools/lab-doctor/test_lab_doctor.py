@@ -47,7 +47,7 @@ class LabDoctorTests(unittest.TestCase):
         self.temp.cleanup()
 
     def run_doctor(self, **extra):
-        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "LANG": "C.UTF-8", "ORCA_BIN": str(self.bin / "orca")}
+        env = {"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.home), "LANG": "C.UTF-8"}
         env.update(extra)
         result = subprocess.run([str(self.script)], capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -63,7 +63,7 @@ class LabDoctorTests(unittest.TestCase):
         lines = self.run_doctor()
         self.assert_status(lines, "gh", "ok", "Logged in to github.com")
         self.assert_status(lines, "claude", "missing")
-        self.assert_status(lines, "orca", "missing", "ORCA_BIN")
+        self.assert_status(lines, "agent-term", "missing")
         self.assert_status(lines, "python3", "ok", "Python 3")
         self.assert_status(lines, "hook-contracts", "ok")
         self.assert_status(lines, "hook-guards", "ok")
@@ -89,13 +89,12 @@ class LabDoctorTests(unittest.TestCase):
         (self.bin / "python3").chmod(0o755)
         self.assert_status(self.run_doctor(), "python3", "error", "Python 3.9.6, 3.12 is needed")
 
-    def test_own_terminals_do_not_need_orca(self):
+    def test_terminal_host(self):
         tool = self.repo / "tools/dispatch/terminals.py"
         tool.parent.mkdir()
-        tool.write_text("import os, sys\nif sys.argv[1] == 'kind': print('own')\nelse: print('answer of check'); sys.exit(int(os.environ.get('FAKE_BUILT', '0')))\n")
+        tool.write_text("import os, sys\nprint('answer of ' + sys.argv[1]); sys.exit(int(os.environ.get('FAKE_BUILT', '0')))\n")
         lines = self.run_doctor()
         self.assert_status(lines, "agent-term", "ok", "answer of check")
-        self.assertNotIn("orca", lines)
         self.assert_status(self.run_doctor(FAKE_BUILT="1"), "agent-term", "missing", "answer of check")
 
     def test_each_stack_adds_its_lines(self):

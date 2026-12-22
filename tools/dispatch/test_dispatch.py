@@ -1,4 +1,4 @@
-"""Tests of the dispatcher: Orca and other agents' scripts are fake, git in merge is real, in a temporary repository."""
+"""Tests of the dispatcher: the terminals and other agents' scripts are fake, git in merge is real, in a temporary repository."""
 import io
 import json
 import os
@@ -22,19 +22,19 @@ core.targets.use(demo.book())  # the publishing places in this process are made 
 
 
 class FakeShell(core.Shell):
-    """orca — by a table of answers; resources.py and worktree/new are fake; git and sh are real."""
+    """agent-term — by a table of answers; resources.py and worktree/new are fake; git and sh are real."""
 
     def __init__(self, wt_path="/tmp/wt"):
-        super().__init__(orca_bin="ORCA")
+        super().__init__(term_bin="AGENT_TERM")
         self.calls, self.terminals, self.agents = [], [], []
-        self.resources_code, self.wt_path, self.orca_fail = 0, wt_path, False
+        self.resources_code, self.wt_path, self.term_fail = 0, wt_path, False
 
     def run(self, argv, cwd=None, timeout=120, env=None):
         self.calls.append(list(argv))
-        if argv[0] == "ORCA":
-            if self.orca_fail:
+        if argv[0] == "AGENT_TERM":
+            if self.term_fail:
                 return 1, "", "connect ECONNREFUSED"
-            return 0, json.dumps({"ok": True, "result": self.orca_result(argv[1:-1])}), ""
+            return 0, json.dumps({"ok": True, "result": self.term_result(argv[1:-1])}), ""
         if argv[-1] == "check" and argv[1].endswith("resources.py"):
             return self.resources_code, "" if self.resources_code == 0 else "low memory: 1 GB", ""
         if argv[0].endswith("worktree/new"):
@@ -42,17 +42,17 @@ class FakeShell(core.Shell):
             return 0, json.dumps({"path": self.wt_path, "branch": f"run/{name}"}), ""
         return super().run(argv, cwd=cwd, timeout=timeout, env=env)
 
-    def orca_result(self, args):
+    def term_result(self, args):
         if args[:2] == ["terminal", "create"]:
-            return {"terminal": {"handle": "term_1", "paneKey": "tab1:leaf1"}}
+            return {"terminal": {"handle": "own_1", "paneKey": "tab1:leaf1"}}
         if args[:2] == ["terminal", "list"]:
             return {"terminals": self.terminals}
         if args[:2] == ["agent", "list"]:
             return {"agents": self.agents}
         return {}
 
-    def orca_calls(self, sub):
-        return [c for c in self.calls if c[0] == "ORCA" and c[1:3] == sub]
+    def term_calls(self, sub):
+        return [c for c in self.calls if c[0] == "AGENT_TERM" and c[1:3] == sub]
 
 
 class Base(unittest.TestCase):
@@ -62,7 +62,6 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         for key in [k for k in os.environ if k.startswith("UML_")]:
             del os.environ[key]
-        os.environ["UML_TERMINALS"] = "orca"  # the fake here is Orca, whatever the default in hub.json is
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.hub = root / "hub"
@@ -143,11 +142,11 @@ class TestStart(Base):
     def test_start_launches_agent_with_settings_brief_and_env(self):
         run = self.start()
         self.assertEqual(run["state"], "running")
-        self.assertEqual(run["terminal"], "term_1")
+        self.assertEqual(run["terminal"], "own_1")
         self.assertEqual(run["pane"], "tab1:leaf1")
         saved = json.loads((self.paths.runs / f"{run['run_id']}.json").read_text())
         self.assertEqual(saved["branch"], f"run/{run['run_id']}")
-        create = self.sh.orca_calls(["terminal", "create"])[0]
+        create = self.sh.term_calls(["terminal", "create"])[0]
         self.assertIn("path:/tmp/wt", create)
         cmd = create[create.index("--command") + 1]
         self.assertTrue(cmd.startswith("cd projects/demo-a && "))
@@ -178,7 +177,7 @@ class TestStart(Base):
         run = self.start(role="worker", scope="projects/demo-a/src", done="the test is green")
         brief = Path(run["brief"]).read_text()
         self.assertTrue(brief.startswith("# Worker demo-a\nrules"))
-        self.assertIn("UML_ROLE=worker", self.sh.orca_calls(["terminal", "create"])[0][-2])
+        self.assertIn("UML_ROLE=worker", self.sh.term_calls(["terminal", "create"])[0][-2])
 
     def test_resources_refusal_stops_before_worktree(self):
         self.sh.resources_code = 1
@@ -199,63 +198,12 @@ class TestStart(Base):
         with self.assertRaisesRegex(core.DispatchError, "no project"):
             self.start(project="nope")
 
-    def test_orca_failure_marks_run(self):
-        self.sh.orca_fail = True
+    def test_terminal_failure_marks_run(self):
+        self.sh.term_fail = True
         with self.assertRaises(core.DispatchError):
             self.start()
         self.assertEqual(core.load_runs(self.paths)[0]["state"], "failed")
         self.assertIn("failed", core.FINISHED_RUN_STATES)
-
-
-class TestStartWaitsForOrca(Base):
-    """Orca learns about a new copy with a delay: terminal create is repeated only on selector_not_found."""
-
-    def setUp(self):
-        super().setUp()
-        self.now, self.sleeps = 0.0, []
-
-    def sleep(self, sec):
-        self.sleeps.append(sec)
-        self.now += sec
-
-    def launch(self, errors):
-        """errors — codes of terminal create refusals in order; after them Orca answers with success."""
-        errors, real_run = iter(errors), self.sh.run
-
-        def run(argv, **kw):
-            res = real_run(argv, **kw)
-            code = next(errors, None) if argv[:3] == ["ORCA", "terminal", "create"] else None
-            return (1, json.dumps({"ok": False, "error": {"code": code}}), "") if code else res
-
-        self.sh.run = run
-        return core.cmd_start(self.sh, self.paths, "demo-a", "Storm", str(self.task),
-                              clock=lambda: self.now, sleep=self.sleep)
-
-    def creates(self):
-        return len(self.sh.orca_calls(["terminal", "create"]))
-
-    def test_no_pause_when_orca_sees_copy(self):
-        self.assertEqual(self.launch([])["state"], "running")
-        self.assertEqual((self.creates(), self.sleeps), (1, []))
-
-    def test_success_after_several_refusals(self):
-        run = self.launch(["selector_not_found"] * 3)
-        self.assertEqual((run["state"], run["terminal"]), ("running", "term_1"))
-        self.assertEqual((self.creates(), self.sleeps), (4, [1.0] * 3))
-
-    def test_other_error_is_not_retried(self):
-        with self.assertRaisesRegex(core.DispatchError, "runtime_error"):
-            self.launch(["selector_not_found", "runtime_error"])
-        self.assertEqual((self.creates(), self.sleeps), (2, [1.0]))
-        self.assertEqual(core.load_runs(self.paths)[0]["state"], "failed")
-
-    def test_ceiling_names_left_copy(self):
-        with self.assertRaisesRegex(core.DispatchError, "30 s.*orca repo add.*the copy stays: /tmp/wt"):
-            self.launch(["selector_not_found"] * 1000)
-        self.assertEqual((self.creates(), self.now), (31, 30.0))
-        run = core.load_runs(self.paths)[0]
-        self.assertEqual(run["state"], "failed")
-        self.assertIn("/tmp/wt", run["error"])
 
 
 class TestRunStates(unittest.TestCase):
@@ -301,7 +249,7 @@ class TestRealTemplates(Base):
         self.assertIn("**Write only in:** projects/demo-a/src/storm/.", brief)
         self.assertIn("**Done when:** the storm test is green", brief)
         self.assertEqual(brief.count("Make a \"storm\" mode."), 1)
-        cmd = self.sh.orca_calls(["terminal", "create"])[0][-2]
+        cmd = self.sh.term_calls(["terminal", "create"])[0][-2]
         self.assertIn("UML_ROLE=worker", cmd)
 
     def test_unknown_mark_is_refused(self):
@@ -318,7 +266,7 @@ class TestRealTemplates(Base):
 class TestStatusSendStop(Base):
     def test_status_lines(self):
         run = self.start()
-        self.sh.terminals = [{"handle": "term_1", "tabId": "tab1", "leafId": "leaf1", "worktreePath": "/tmp/wt"}]
+        self.sh.terminals = [{"handle": "own_1", "paneKey": "tab1:leaf1", "worktreePath": "/tmp/wt"}]
         self.sh.agents = [{"paneKey": "tab1:leaf1", "state": "waiting", "kind": "terminal"}]
         self.write_status(run["run_id"], state="blocked", next="waiting for an answer", needs_owner="pay? · yes/no · no")
         line = core.cmd_status(self.sh, self.paths)[1]
@@ -327,18 +275,32 @@ class TestStatusSendStop(Base):
     def test_status_gone_terminal_and_no_status(self):
         self.start()
         line = core.cmd_status(self.sh, self.paths)[1]
-        self.assertIn("agent: no terminal · state: no status", line)
+        self.assertIn("agent: its terminal is gone (closed or the machine restarted) · state: no status", line)
 
     def test_send_uses_terminal_send(self):
         run = self.start()
         core.cmd_send(self.sh, self.paths, run["run_id"], "hello")
-        c = self.sh.orca_calls(["terminal", "send"])[0]
-        self.assertEqual(c[3:], ["--terminal", "term_1", "--text", "hello", "--enter", "--json"])
+        c = self.sh.term_calls(["terminal", "send"])[0]
+        self.assertEqual(c[3:], ["--terminal", "own_1", "--text", "hello", "--enter", "--json"])
+
+    def test_run_from_an_earlier_terminal_program(self):
+        """Its handle is not ours: the terminal is long gone, nothing is sent there, and stop still closes the run."""
+        run = self.start()
+        run["terminal"] = "term_5"
+        core.save_run(self.paths, run)
+        self.assertIn("its terminal is gone", core.cmd_status(self.sh, self.paths)[1])
+        self.assertIn("## Lost (1)", core.cmd_recover(self.sh, self.paths))
+        for call in (lambda: core.cmd_send(self.sh, self.paths, run["run_id"], "x"), lambda: core.attach_command(self.sh, self.paths, run["run_id"])):
+            with self.assertRaisesRegex(core.DispatchError, "has no terminal"):
+                call()
+        self.sh.term_fail = True
+        core.cmd_stop(self.sh, self.paths, run["run_id"])
+        self.assertEqual(core.load_run(self.paths, run["run_id"])["state"], "stopped")
 
     def test_stop(self):
         run = self.start()
         core.cmd_stop(self.sh, self.paths, run["run_id"])
-        self.assertTrue(self.sh.orca_calls(["terminal", "close"]))
+        self.assertTrue(self.sh.term_calls(["terminal", "close"]))
         self.assertEqual(core.load_run(self.paths, run["run_id"])["state"], "stopped")
         self.assertEqual(core.cmd_status(self.sh, self.paths), ["dispatcher: not named · watcher: none", "No runs."])
 
@@ -364,7 +326,7 @@ class TestInbox(Base):
 
         it = core.cmd_answer(self.sh, self.paths, 1, "go")
         self.assertEqual(it["status"], "answered")
-        sent = self.sh.orca_calls(["terminal", "send"])[-1]
+        sent = self.sh.term_calls(["terminal", "send"])[-1]
         self.assertIn("yes, do as recommended: turn it on for 5 videos", sent[sent.index("--text") + 1])
         with self.assertRaisesRegex(core.DispatchError, "already answered"):
             core.cmd_answer(self.sh, self.paths, 1, "once more")
@@ -400,10 +362,10 @@ class TestInbox(Base):
                                "**2** · do · demo-a: look at the animals"])
         self.assertEqual(core.cmd_inbox(self.paths), out)  # the numbers are permanent
         # the finished lead's terminal is already gone — an answer still closes the number
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         it = core.cmd_answer(self.sh, self.paths, 1, "go")
         self.assertEqual((it["status"], it["delivered"]), ("answered", False))
-        self.sh.orca_fail = False
+        self.sh.term_fail = False
         self.assertEqual(core.cmd_inbox(self.paths), ["## Waiting for you (1)", "**2** · do · demo-a: look at the animals"])
 
     def wrongly_withdrawn(self):
@@ -418,9 +380,9 @@ class TestInbox(Base):
 
     def test_answer_delivers_when_needs_owner_unchanged(self):
         self.wrongly_withdrawn()
-        it = core.cmd_answer(self.sh, self.paths, 1, "go")
+        it = core.cmd_answer(self.sh, self.paths, 1, "go 1")  # the number of the question, not of an option
         self.assertEqual((it["n"], it["status"]), (1, "answered"))
-        sent = self.sh.orca_calls(["terminal", "send"])[-1]
+        sent = self.sh.term_calls(["terminal", "send"])[-1]
         self.assertIn("yes, do as recommended: yes", sent[sent.index("--text") + 1])
         self.assertEqual(core.cmd_inbox(self.paths), ["Nothing is waiting for you."])
 
@@ -436,16 +398,16 @@ class TestInbox(Base):
         core.cmd_inbox(self.paths)
         (self.paths.status / f"{a['run_id']}.md").unlink()  # the status is being rewritten / not available
         self.assertEqual(core.cmd_answer(self.sh, self.paths, 1, "yes")["status"], "answered")
-        self.assertTrue(self.sh.orca_calls(["terminal", "send"]))
+        self.assertTrue(self.sh.term_calls(["terminal", "send"]))
 
     def test_answer_not_closed_when_send_fails(self):
         a = self.start()
         self.write_status(a["run_id"], needs_owner="question · yes/no · yes")
         core.cmd_inbox(self.paths)
-        self.sh.orca_fail = True
+        self.sh.term_fail = True
         with self.assertRaises(core.DispatchError):
             core.cmd_answer(self.sh, self.paths, 1, "yes")
-        self.sh.orca_fail = False
+        self.sh.term_fail = False
         core.cmd_answer(self.sh, self.paths, 1, "yes")
 
 
@@ -468,7 +430,7 @@ class TestWatch(Base):
         return code, err.getvalue(), clock.t
 
     def live(self, state):
-        self.sh.terminals = [{"handle": "term_1", "tabId": "tab1", "leafId": "leaf1"}]
+        self.sh.terminals = [{"handle": "own_1", "paneKey": "tab1:leaf1"}]
         self.sh.agents = [{"paneKey": "tab1:leaf1", "state": state, "kind": "terminal",
                            "lastAssistantMessage": "Finished, the branch is ready to merge"}]
 
@@ -512,10 +474,10 @@ class TestWatch(Base):
             code, err, _ = self.watch()
         self.assertEqual((code, err), (0, ""))
 
-    def test_orca_down_reported_once(self):
-        self.sh.orca_fail = True
+    def test_terminals_down_reported_once(self):
+        self.sh.term_fail = True
         code, err, _ = self.watch()
-        self.assertIn("Orca has not answered", err)
+        self.assertIn("the terminals have not answered", err)
         code, err, _ = self.watch(timeout=200)
         self.assertIn("I am alive", err)
 
@@ -630,16 +592,16 @@ class TestRecover(Base):
         a = self.start()
         b = self.start()
         self.write_status(b["run_id"], state="done")
-        self.sh.terminals = [{"handle": "term_9", "worktreePath": "/tmp/wt", "title": "x"}]
+        self.sh.terminals = [{"handle": "own_9", "worktreePath": "/tmp/wt", "title": "x"}]
         out = "\n".join(core.cmd_recover(self.sh, self.paths))
         self.assertIn("## Lost (2)", out)
         self.assertIn(f"{b['run_id']} (demo-a): the lead finished, but it is not in main", out)
-        self.assertIn("term_9", out)
+        self.assertIn("own_9", out)
         self.assertIn(a["run_id"], out)
 
     def test_all_good(self):
         self.start()
-        self.sh.terminals = [{"handle": "term_1", "worktreePath": "/tmp/wt"}]
+        self.sh.terminals = [{"handle": "own_1", "worktreePath": "/tmp/wt"}]
         self.assertIn("All in order", core.cmd_recover(self.sh, self.paths)[0])
 
 
@@ -673,7 +635,7 @@ class MergeBase(Base):
         self.wt = root / "wt"
         git(self.repo, "worktree", "add", "-b", "run/x", str(self.wt))
         self.run_rec = {"run_id": "x", "project": "demo-a", "title": "t", "role": "lead", "branch": "run/x",
-                        "worktree": str(self.wt), "terminal": "term_1", "state": "running", "scope_paths": ["."],
+                        "worktree": str(self.wt), "terminal": "own_1", "state": "running", "scope_paths": ["."],
                         "scope_outside": "the test edits the root too"}
         self.paths.ensure()
         core.save_run(self.paths, self.run_rec)
@@ -768,7 +730,7 @@ class TestCli(unittest.TestCase):
         exe = Path(__file__).resolve().parent / "dispatch"
         with tempfile.TemporaryDirectory() as d:
             Path(d, "runs").mkdir()
-            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "ORCA_BIN": "/nonexistent"}
+            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
             with open(Path(d) / "watch.lock", "a+") as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 p = subprocess.run([sys.executable, str(exe), "watch", "--timeout", "5", "--interval", "1"],
@@ -778,7 +740,7 @@ class TestCli(unittest.TestCase):
     def test_watch_hook_stdin(self):
         exe = Path(__file__).resolve().parent / "dispatch"
         with tempfile.TemporaryDirectory() as d:
-            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "ORCA_BIN": "/nonexistent"}
+            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
             Path(d, "dispatcher.json").write_text('{"session_id": "B"}')
             p = subprocess.run([sys.executable, str(exe), "watch", "--hook-stdin", "--timeout", "5", "--interval", "1"],
                                input='{"session_id": "C", "hook_event_name": "Stop"}', capture_output=True,

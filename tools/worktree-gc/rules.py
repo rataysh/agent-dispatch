@@ -26,7 +26,7 @@ GIT_BUSY = ('rebase-merge', 'rebase-apply', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'R
 
 class Keep(Enum):
     MAIN = 'the main copy'
-    OUTSIDE = 'not in .claude/worktrees/ and not a light copy wt/ in UML_WORKTREES'
+    OUTSIDE = 'not in .claude/worktrees/ and not a light copy wt/ of a run or in UML_WORKTREES'
     CALLER = 'the script was started from here'
     LOCKED = 'lock with a live pid (an agent is working)'
     LOCKED_NO_PID = 'lock without a pid'
@@ -158,9 +158,9 @@ def is_inside(path, folder):
         return False
 
 
-def worktrees_root():
-    """Folder of light copies (tools/worktree/new); UML_WORKTREES overrides."""
-    return workshop.copies_dir()
+def worktrees_roots():
+    """Folders of light copies (tools/worktree/new): today's one (UML_WORKTREES overrides) and those of earlier runs."""
+    return workshop.copies_dirs()
 
 
 def state_root():
@@ -170,13 +170,13 @@ def state_root():
 def copy_of(path):
     """The run's copy a folder belongs to: <copies>/<copy>/repos/<repo> → <copies>/<copy>; any other folder is its own copy."""
     path = Path(path).resolve()
-    nested = path.parent.name == repos.MOUNT and path.parents[2] == worktrees_root().resolve()
+    nested = path.parent.name == repos.MOUNT and path.parents[2] in [r.resolve() for r in worktrees_roots()]
     return path.parents[1] if nested else path
 
 
 def is_light_copy(tree):
     nested = copy_of(tree.path) != tree.path.resolve()  # a neighbour to read has no branch
-    return (nested and not tree.branch or tree.branch.startswith(LIGHT_BRANCH_PREFIX)) and is_inside(tree.path, worktrees_root())
+    return (nested and not tree.branch or tree.branch.startswith(LIGHT_BRANCH_PREFIX)) and any(is_inside(tree.path, r) for r in worktrees_roots())
 
 
 def read_json(path, default):
