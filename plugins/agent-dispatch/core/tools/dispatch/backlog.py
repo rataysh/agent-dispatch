@@ -1,0 +1,126 @@
+"""Backlogs of the projects and the hub: reading docs/backlog.md and a short summary. Read only.
+
+A backlog is plain Markdown: "## " is a section, a top-level item ("- ", "* ", "1. ") is a task, its name is the bold
+beginning or the first sentence. Nested items and explanations do not go into the summary. A bold beginning of the intro
+("**Postponed…**") is about the whole file and is printed under the title.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import repos  # noqa: E402
+
+FILE = "docs/backlog.md"
+TITLE_LEN = 110
+ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+(.+)")
+NESTED = re.compile(r"\s+(?:[-*+]|\d+[.)])\s")
+BOLD = re.compile(r"\*\*(.+?)\*\*\s*(.*)", re.S)
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=(\S))")
+
+
+def plain(text: str) -> str:
+    """Without markup: a link is its text, no ** and `."""
+    text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    return " ".join(re.sub(r"\*\*|`", "", text).split())
+
+
+def first_sentence(text: str) -> str:
+    """Up to an end mark followed by a capital letter of any alphabet, a quote or markup."""
+    end = next((m for m in SENTENCE_END.finditer(text) if m[1].isupper() or m[1] in "«“\"[*(`"), None)
+    return text[:end.start()] if end else text
+
+
+def title(text: str) -> str:
+    """An item's name: the bold beginning (with a colon — and the sentence after it) or the first sentence."""
+    bold = BOLD.match(text)
+    lead, rest = bold.groups() if bold else ("", text)
+    if not bold or lead.rstrip().endswith(":"):
+        lead = f"{lead} {first_sentence(rest)}"
+    out = plain(lead).rstrip(" .:")
+    return out if len(out) <= TITLE_LEN else out[: TITLE_LEN - 1].rstrip() + "…"
+
+
+def parse(text: str) -> dict:
+    """{name, note, sections: [(section, [item name])]}; items before the first section go into one without a name."""
+    name, intro, sections = "", [], []
+    item: list[str] | None = None  # lines of the open item: a name may wrap
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced, item = not fenced, None
+            continue
+        if fenced:
+            continue
+        found = ITEM.match(line)
+        if line.startswith("#"):
+            item = None
+            if line.startswith("## "):
+                sections.append((plain(line[3:]), []))
+            elif line.startswith("# ") and not name:
+                name = plain(line[2:])
+        elif found:
+            if not sections:
+                sections.append(("", []))
+            item = [found.group(1)]
+            sections[-1][1].append(item)
+        elif not line.strip() or NESTED.match(line):
+            item = None
+        elif item is not None:
+            item.append(line.strip())
+        elif not sections:
+            intro.append(line.strip())
+    note = BOLD.match(" ".join(intro))
+    return {"name": name, "note": plain(note.group(1)) if note else "",
+            "sections": [(s, [title(" ".join(i)) for i in items]) for s, items in sections]}
+
+
+def projects(sh, hub: Path) -> list[str]:
+    """Folders of projects/ on disk and in git: a sparse copy does not have other projects on disk."""
+    names = {p.name for p in (hub / "projects").glob("*") if p.is_dir() and not p.name.startswith(".")}
+    code, out, _ = sh.run(["git", "ls-tree", "-d", "--name-only", "HEAD", "projects/"], cwd=hub)
+    if code == 0:
+        names |= {line.rsplit("/", 1)[-1] for line in out.splitlines() if line.strip()}
+    return sorted(names)
+
+
+def read(sh, hub: Path, project: str, home: repos.Home | None = None) -> str | None:
+    if home and not home.guest:  # a guest's backlog is in the workshop, like those of its own projects
+        sh.git(home.clone, "fetch", "--quiet", "origin", home.main, timeout=20)  # no network — what is already known
+        return repos.show(home, home.at(FILE))
+    rel = FILE if project == "hub" else f"projects/{project}/{FILE}"
+    if (hub / rel).is_file():
+        return (hub / rel).read_text(encoding="utf-8", errors="replace")
+    code, out, _ = sh.run(["git", "show", f"HEAD:{rel}"], cwd=hub)
+    return out if code == 0 else None
+
+
+def lines(project: str, text: str | None) -> list[str]:
+    if text is None:
+        return [f"## {project} · no backlog"]
+    data = parse(text)
+    out = [f"## {project}" + (f" · {data['name']}" if data["name"] else "")]
+    if data["note"]:
+        out.append(data["note"])
+    for section, items in data["sections"]:
+        out.append(f"{section or 'No section'}: " + (str(len(items)) if items else "empty"))
+        out += [f"  - {i}" for i in items]
+    return out
+
+
+def summary(sh, hub: Path, project: str | None = None) -> list[str]:
+    try:
+        homes, wrong = repos.table(hub), []
+    except repos.Broken as e:  # our own backlogs are readable without the list of others too
+        homes, wrong = {}, [f"Projects from other repositories are not shown: {e}"]
+    known = ["hub", *sorted({*projects(sh, hub), *homes})]
+    if project and project not in known:
+        raise LookupError("\n".join([f"no project {project}; there are: {', '.join(known)}", *wrong]))
+    blocks = [(p, read(sh, hub, p, homes.get(p))) for p in ([project] if project else known)]
+    blocks.sort(key=lambda b: b[1] is None)  # projects without a backlog go last
+    out: list[str] = [*wrong]
+    for p, text in blocks:
+        out += ([""] if out and text is not None else []) + lines(p, text)
+    return out

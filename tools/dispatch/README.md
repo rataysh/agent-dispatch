@@ -76,7 +76,7 @@ A line in `folders` of `repos.json` (`{"notes": {"path": "~/notes"}}`): a folder
 
 ## Installed as a plugin
 
-The tool, the person's own and the projects are apart; [engine.py](engine.py) says how the first two make the engine `<state>/core`, which the rest of the code sees as an ordinary workshop. It is a local git repository whose `origin` is itself, so the personal has no address to leave to. The personal folder is found by the chat's own folder, and its `hub.json` may name the state and the copies ([personal.py](personal.py)); variables of the environment are stronger.
+The tool, the person's own and the projects are apart; [engine.py](engine.py) says how the first two make the engine `<state>/core`, which the rest of the code sees as an ordinary workshop. It is a local git repository whose `origin` is itself, so the personal has no address to leave to. The personal folder is found by the chat's own folder, and its `hub.json` may name the state and the copies ([personal.py](personal.py)); variables of the environment are stronger. A `hub.json` can come with anyone's repository, so it counts only when its `state` is right in `~/.local/state` and already knows the folder as its own. To begin with a new folder, appoint the dispatcher there once in a chat started as `AGENT_DISPATCH_HOME=<folder> claude`.
 
 | Command | What it does |
 | --- | --- |

@@ -6,3 +6,5 @@ long-file:tools/dispatch/dispatch_core.py
 long-file:tools/dispatch/test_dispatch.py
 long-file:tools/worktree-gc/rules.py
 long-file:tools/worktree-gc/test_worktree_gc.py
+# Built by tools/plugin/build.py from the files above; the sources are checked in their own place.
+plugins/agent-dispatch/*

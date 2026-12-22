@@ -4,7 +4,8 @@
 - The tool comes with the plugin; its folder changes with every version.
 - The personal folder, HOME (AGENT_DISPATCH_HOME): the list of projects, rules, backlog, cards. Git is not needed there.
   Its own hub.json may name the state (`state`), the agents' copies (`copies`), words of the person's language and publishing places. A chat
-  opened in a folder with such a file, or below it, works with that folder and that state: nothing has to be set in the environment.
+  opened in a folder with such a file, or below it, works with that folder and that state. The first time the person names the folder
+  themselves: AGENT_DISPATCH_HOME=<folder>; a hub.json that came with someone's repository means nothing (personal.own_state).
 - The engine, `<state>/core`: a service git repository made of the two. All the rest of the code sees in it an ordinary workshop:
   cards come from its origin/main, an agent's copy is its worktree — so a running agent keeps its own version through an update.
   Its origin is itself: there is no outside address, the personal cannot be pushed anywhere by mistake. It can be made again.

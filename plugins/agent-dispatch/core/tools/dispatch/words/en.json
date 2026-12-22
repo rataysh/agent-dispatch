@@ -1,0 +1,191 @@
+{
+  "yes": [
+    "go|yes|yep|yeah|ok|okay|approved?|merge|publish|deploy|ship|release|do\\s+it"
+  ],
+  "soft_yes": [
+    "fine|good|great|sure|of\\s+course|sounds\\s+good|looks\\s+good|all\\s+right|alright|agreed|perfect"
+  ],
+  "now": [
+    "now|right\\s+now|right\\s+away"
+  ],
+  "no_first": [
+    "no|not|nope|nah|never|(?:do|can|wo)n['’`´ʼ]?t|do\\s+not|cannot|wait|hold|stop|cancel|reject\\w*|postpone\\w*|later|skip|changes"
+  ],
+  "limited": [
+    "@not@|@doubt@",
+    "but|yet|or|either|only|just(?!\\s+(?:do\\s+it|go|merge)(?!\\w))|changes?|chang(?:ed|ing)|move\\s+on|go\\s+on(?!\\s+\\w)|go\\s+away|as\\s+(?:a\\s+)?draft",
+    "(?:send|show|give|tell|ask|ping|call|remind|message)\\s+(?:\\w+\\s+){0,4}(?:me|us|team|them)|(?:for|to)\\s+(?:the\\s+|our\\s+|your\\s+)?(?:me|us|you|team|friends?|people|players?|users?|everyone\\s+in)|(?:want|do)\\s+(?:an?|the)\\s+(?:new|other|latest)|i\\s+(?:can|do|may|might|must)|let\\s+me|i\\s+want\\s+to(?!\\s+(?:merge|publish|release|deploy|ship)(?!\\w))"
+  ],
+  "condition": [
+    "first(?!\\s+(?:one|two|three|four|five|videos?|\\d))|after|before|then|except|without|if|when\\w*|once|unless|until|till?|pending|assum\\w+|provided|providing|as\\s+soon\\s+as|(?:as|so)\\s+long\\s+as|subject\\s+to|in\\s+case|in\\s+the\\s+event|depend\\w*|condition\\w*|whether|upon|(?:with|on|upon|at|by|under|needs?|requires?|for|await\\w*)\\s+(?:my|our|the\\s+owner['’]?s)\\s+(?:ok|okay|go|approval|command|signal|word|say|permission|consent|confirmation|review)",
+    "tomorrow|tonight|later|soon|someday|sometime|some\\s+day|eventually|whenever|shortly|overnight|(?:mid|week)?night|noon|evening|morning|afternoon|weekend|eod|in\\s+\\d{4}|in\\s+(?:an?|one|two|three|a\\s+few|\\d+)\\s+(?:minute|hour|day|week|month)s?|(?:next|this|over\\s+the|end\\s+of\\s+the)\\s+(?:day|week\\w*|month|year|time|sprint|release)|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|june|july|august|september|october|november|december|may(?!\\s+(?:be\\s+(?:published|updated|released|deployed)|go|publish|release|deploy|ship|merge|update|upload|send|push)(?!\\w))|(?:at|on)\\s+\\d[\\w.:/]*|\\d+\\s*[ap]\\.?m|\\d+[:/]\\d+",
+    "wait\\w*|hold|postpone\\w*|delay\\w*|maybe|perhaps|might|should|could|would"
+  ],
+  "what_condition": [
+    "first(?!\\s+(?:one|two|three|four|five|videos?|\\d))|after\\s+(?:the\\s+)?(?:check|review|test|measurement|viewing|approval|playtest)\\w*|if|when\\w*|once|unless|until|till?|pending|assum\\w+|provided|providing|as\\s+soon\\s+as|(?:as|so)\\s+long\\s+as|subject\\s+to|in\\s+case|in\\s+the\\s+event|depend\\w*|condition\\w*|whether|upon|(?:with|on|upon|at|by|under|needs?|requires?|for|await\\w*)\\s+(?:my|our|the\\s+owner['’]?s)\\s+(?:ok|okay|go|approval|command|signal|word|say|permission|consent|confirmation|review)",
+    "tomorrow|tonight|later|soon|someday|sometime|some\\s+day|eventually|whenever|shortly|overnight|(?:mid|week)?night|noon|evening|morning|afternoon|weekend|eod|in\\s+\\d{4}|in\\s+(?:an?|one|two|three|a\\s+few|\\d+)\\s+(?:minute|hour|day|week|month)s?|(?:next|this|over\\s+the|end\\s+of\\s+the)\\s+(?:day|week\\w*|month|year|time|sprint|release)|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|june|july|august|september|october|november|december|may(?!\\s+(?:be\\s+(?:published|updated|released|deployed)|go|publish|release|deploy|ship|merge|update|upload|send|push)(?!\\w))|(?:at|on)\\s+\\d[\\w.:/]*|\\d+\\s*[ap]\\.?m|\\d+[:/]\\d+",
+    "maybe|perhaps|wait\\w*|postpone\\w*"
+  ],
+  "simple": [
+    "go|ahead|yes|yep|yeah|ok|okay|and|do|it|them|this|that|please|sure|thanks|thank\\s+you|now|right(?:\\s+(?:now|away))?|both|all|everything|let['’]?s|merge|publish|deploy|ship|release|upload|update|send|post|approved?|the|first|last|one|two|three|four|five|videos?"
+  ],
+  "merge": [
+    "merg(?:e|es|ed|ing)"
+  ],
+  "publish": [
+    "publish\\w*|releas\\w+|deploy\\w*|ship(?:s|ped|ping)?"
+  ],
+  "not_publish": [
+    "(?:not|never|without|don['’`´ʼ]?t|skip|avoid|no)\\s+(?:publish\\w*|releas\\w+|deploy\\w*|ship\\w*)"
+  ],
+  "does": [
+    "publish(?:ing)?|releas(?:e|ing)|deploy(?:ing|ment)?|ship(?:ping)?|upload(?:ing)?|launch(?:ing)?|roll(?:ing)?\\s+out|updat(?:e|ing)"
+  ],
+  "action": [
+    "send\\w*|draft\\w*|submit\\w*|promote\\w*|push\\w*|post|put|move|go\\s+live|live"
+  ],
+  "adjective": [
+    "(?:(?:the|our|my|its|this|new|live|public|main|official)\\s+)*"
+  ],
+  "towards": [
+    "(?:^|[,.;:!?\\n(—–]|(?<!\\w)(?:and|but|or|also|yes|ok|okay|only|just|now|please)\\s)\\s*(?:to|onto|into)\\s+@adjective@",
+    "(?<!\\w)(?:publish(?:ing)?|releas(?:e|ing)|deploy(?:ing|ment)?|ship(?:ping)?|upload(?:ing)?|launch(?:ing)?|roll(?:ing)?\\s+out|push(?:ing)?|put|post|send(?:ing)?|submit|promot(?:e|ing)|move|from|straight|(?:be|get\\s+(?:\\w+\\s+){1,3})(?:published|released|deployed|shipped|uploaded|launched|pushed|sent|posted|updated))(?!\\w)(?:[^,.;:!?\\n]|\\.(?=\\d))*\\s(?:to|onto|into|on|in)\\s+@adjective@"
+  ],
+  "updates": [
+    "(?<!\\w)@does@\\s+(?:a\\s+|the\\s+)?(?:new\\s+version\\s+of\\s+)?@adjective@"
+  ],
+  "join": [
+    "and\\s+(?:the|our|my)|or\\s+(?:the|our|my)|and|or"
+  ],
+  "either": [
+    "or"
+  ],
+  "but": [
+    "(?<!all )(?<!any )(?<!thing )(?<!where )(?<!place )(?<!places )but|yet"
+  ],
+  "filler": [
+    "only|just|go|yes|ok|okay|and|recommend\\w*|i|please|now|the"
+  ],
+  "doubt": [
+    "if|when\\w*|once|unless|until|till?|pending|assum\\w+|provided|providing|as\\s+soon\\s+as|(?:as|so)\\s+long\\s+as|subject\\s+to|in\\s+case|in\\s+the\\s+event|depend\\w*|condition\\w*|whether|upon|(?:with|on|upon|at|by|under|needs?|requires?|for|await\\w*)\\s+(?:my|our|the\\s+owner['’]?s)\\s+(?:ok|okay|go|approval|command|signal|word|say|permission|consent|confirmation|review)",
+    "tomorrow|tonight|later|soon|someday|sometime|some\\s+day|eventually|whenever|shortly|overnight|(?:mid|week)?night|noon|evening|morning|afternoon|weekend|eod|in\\s+\\d{4}|in\\s+(?:an?|one|two|three|a\\s+few|\\d+)\\s+(?:minute|hour|day|week|month)s?|(?:next|this|over\\s+the|end\\s+of\\s+the)\\s+(?:day|week\\w*|month|year|time|sprint|release)|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|june|july|august|september|october|november|december|may(?!\\s+(?:be\\s+(?:published|updated|released|deployed)|go|publish|release|deploy|ship|merge|update|upload|send|push)(?!\\w))|(?:at|on)\\s+\\d[\\w.:/]*|\\d+\\s*[ap]\\.?m|\\d+[:/]\\d+",
+    "first(?!\\s+(?:one|two|three|four|five|videos?|\\d))|maybe|perhaps|might|should|could|would|wait\\w*|hold|stop|pause|separately|although|though|tho|myself|ourselves|yourself|why|who|how|where|forget|kidding|joking|already|actually",
+    "i['’]ll|i\\s+will|we['’]ll|we\\s+will|i['’]d|i(?:['’]?m|\\s+am)\\s+(?:going\\s+to|not)|let\\s+me|ask|drafts?\\s+only|only\\s+(?:as\\s+)?(?:a\\s+)?drafts?|(?:did|have|has|had|is|are|was|were|does|can)\\s+(?:you|we|they|he|she|i|it|this|that)|do\\s+(?:you|we|they|i)|(?:changed?|changing)\\s+my\\s+mind|on\\s+second\\s+thought|think\\s+(?:about|over|again)|not\\s+sure|unsure"
+  ],
+  "refusal": [
+    "(?:(?:actually|well|oh|hmm|sorry|and|or|please|just)\\W+)*(?:nope|nah|too\\s+early|scratch\\s+that|never\\s*mind|(?:no|not|never|don['’`´ʼ]?t|do\\s+not|cancel|abort|leave|skip)(?:\\W+\\w+){0,6})"
+  ],
+  "not": [
+    "not|no|none|nothing|nobody|nope|nah|never|\\w+n['’`´ʼ]t|(?:do|does|did|wo|is|are|was|ca|should|must|would|could|have|has|need)nt|cannot|nor|neither|except\\w*|exclud\\w*|without|minus|skip\\w*|avoid\\w*|leave|instead\\s+of|rather|other\\s+than|apart\\s+from|aside\\s+from|save\\s+for|(?:all|any|everything|anything|everywhere|anywhere|any\\s*place|all\\s+places)\\s+but|keep\\s+(?:\\w+\\s+){1,3}(?:off|away|out)|scratch\\s+that",
+    "after|before|then|cancel\\w*|postpone\\w*|delay\\w*|defer\\w*|refus\\w*|reject\\w*|declin\\w*|den(?:y|ied)|forbid\\w*|prohibit\\w*|disallow\\w*|disapprov\\w*|against|oppos\\w*|veto\\w*|block\\w*|ban|banned|abort\\w*|undo|revert\\w*|roll\\w*\\s*(?:\\w+\\s+)?back|unpublish\\w*|withdraw\\w*|too\\s+(?:early|soon|risky)|premature\\w*|risky|bad|wrong|dangerous|off\\s+limits|off\\s+the\\s+table|out\\s+of\\s+the\\s+question"
+  ],
+  "elsewhere": [
+    "(?<!\\w)(?:from|off|about)\\s+@adjective@",
+    "(?<!\\w)(?:links?|buttons?|go|goes|going|went|gone|look\\w*|see|saw|seen|check\\w*|access|visit\\w*|log(?:ged)?(?:\\s+in)?|sign(?:ed)?(?:\\s+(?:in|up))?|add\\w*|pages?|banners?|open\\w*|typos?|text|bugs?|crash\\w*|visitors?|users?|players?|changes?|redirect\\w*|similar|compared?|close|next)\\s+(?:to|on|at|in|into|onto)\\s+@adjective@"
+  ],
+  "merge_of": [
+    "(?<!\\w)merge\\s+(?:the\\s+)?(?:publi\\w+|deploy\\w*|release|updates?|uploads?)\\b.*?(?=\\s+and\\s|[,;.\\n]|$)"
+  ],
+  "next": [
+    "\\s*(?:,|,?\\s*(?:but\\s+)?(?:and|also)(?:\\s+also)?)\\s+(?:(?:to|onto|into|on|in)\\s+)?@adjective@|\\s+(?:to|on)\\s+@adjective@"
+  ],
+  "do_after": [
+    "\\s+(?:(?:can|may)\\s+)(?:be|go)\\s+(?:published|deployed|updated|released|live|out)(?!\\w)"
+  ],
+  "compound": [
+    "(?<=[a-z.])\\s+(?!(?:and|or|to|on|in|into|onto|with|for|at|by|from|now|today|please|as|via|then|before|after|if|when|but|yet|too|also|again|once|until|unless|is|are|can|may|must|should|will|not|the|a|an|our|my|it|this|that|these|those|all|both|everything|right|immediately|asap|only|just|instead|later|tomorrow|tonight|soon|version|build|v\\d|so|because|since|while|except|without|first|next|or|i|we|you|of|no|never|pending|maybe|thanks|straight)(?!\\w))[a-z]"
+  ],
+  "not_a_ban": [
+    "not\\s+only|(?:don['’`´ʼ]?t|do\\s+not)\\s+forget(?:\\s+to)?|(?:no|without)\\s+(?:problems?|worries|questions?|issues?|objections?)(?!\\s+\\w)"
+  ],
+  "plain": [
+    "go|ahead|yes|yep|yeah|ok|okay|and|or|but|not|only|just|please|now|today|right(?:\\s+(?:now|away))?|to|onto|into|on|in|for|of|the|a|an|our|my|its|it|this|that|these|them|all|both|everything|do|let['’]?s|approved?|approve|agreed|sure|thanks|new|latest|game|app|build|bundle|version|update|video|videos|track|channel|screenshots?|languages?|merge",
+    "publish|publishing|release|releasing|deploy|deploying|deployment|ship|shipping|upload|uploading|updating|roll\\s+out|launch|send|submit|promote|push|put|post|move|from|be|can|may|want|i|we|you|checked|live|draft"
+  ],
+  "known": [
+    "is|are|was|were|am|been|being|have|has|had|you|he|she|they|me|us|your|their|with|as|at|by|so|too|very|really|also|well|good|great|nice|fine|perfect|awesome|excellent|amazing|wonderful|cool|super|look|looks|looking|like|likes|love|loves|happy|glad|sounds|done|ready|works|worked|job|thank|everyone|everybody|people|players?|users?|friends?|team|one|ones|finally|tested|verified|confirmed?|confirm|approval|permission|allowed|allow|yours|ours|straight|directly|immediately|quickly|asap|fun|beautiful|clean|solid|best"
+  ],
+  "work": [
+    "about|what|which|alone|games|need|needed|above|accounts?|achievements?|across|adds?|added|adding|ads?|align\\w*|android|animat\\w+|api|arrows?|art|assets?|audio|backgrounds?|backups?|badges?|balance|banners?|bars?|battle|beats?|benchmarks?|better|between|bigger|black|blue|boards?|bonus\\w*|boss\\w*|bots?|branch|brighter|browser|bugs?|buttons?|cameras?|cards?|catalogs?|chapters?|characters?|checks|cleanup|clear|clips?|code|coins?|colou?rs?|combos?|config|controls?|copy|corners?|counters?|crash\\w*|css|cup|cut|dark|data|day|debug|default|demos?|design|desktop|details?|devices?|dialogs?|difficulty|dispatcher|docs?|documentation|doors?|easier|easy|edges?|editor|effects?|enem(?:y|ies)|energy|engine|english|errors?|events?|extra",
+    "faster|feedback|feeds?|fields?|files?|fix|fixed|fixes|fixing|flow|folders?|fonts?|footer|formats?|forms?|found|fps|frames?|full|gameplay|garden|gates?|german|gestures?|glitch\\w*|gold|graphics|green|grid|guards?|guides?|half|header|health|heroes|hero|hints?|home|hooks?|hud|icons?|images?|improve\\w*|input|install\\w*|ios|iphone|issues?|items?|jumps?|keys?|labels?|lags?|landing|layouts?|leaderboards?|levels?|libraries|library|lights?|lines?|links?|lists?|load\\w*|local|login|logos?|logs?|loop|main|maps?|measured|measurements?|memory|menus?|messages?|metrics?|mobile|modes?|models?|modules?|monsters?|motion|mouse|movement|music|names?|navigation|notes?|numbers?|objects?|offline|opens?|options?|orders?|out|outlines?|over|pages?|palette|panels?|parser|parts?|passed|passes|paths?|performance|phones?|physics|pictures?|pixels?|places?|planets?|played|player|playable|playtest\\w*|points?|portraits?|position|prices?|profiles?|progress|production|project|prototype|puzzles?|quality|race|races|racing|rain|ranking",
+    "readme|records?|red|redesign\\w*|refactor\\w*|rename\\w*|renders?|rendering|repairs?|replays?|reports?|repository|rest|results?|rewards?|rounds?|rules?|same|saves?|saving|scales?|scenes?|scores?|scoring|screens?|scripts?|scroll\\w*|seasons?|sections?|server|session|settings?|shadows?|shaders?|shapes?|sheets?|shop|shorter|shown|side|size|skins?|smaller|smooth|smoother|snow|sounds?|spac(?:e|ing)|speed|sprites?|stable|stages?|stars?|start|starts|state|stats|statistics|status|steps?|storm|style|styles|suite|support|swipes?|tabs?|tasks?|template|tests|texts?|textures?|themes?|tiles?|timer|titles?|tools?|top|touch|towers?|translations?|tutorials?|typos?|ui|under|unit|unity|upgrades?|validation|visuals?|volume|wall|walls|water|waves?|weapons?|web|wheel|white|widgets?|width|window|words?|workshop|worlds?|site|website|store|shelf"
+  ],
+  "owner_step": [
+    "do"
+  ],
+  "recommendation": [
+    "i\\s+recommend|recommendation|recommended|recommend"
+  ],
+  "done": [
+    "done|did\\s+it|ready|finished"
+  ],
+  "none": [
+    "none|no|nothing"
+  ],
+  "claim": [
+    "(?:(?:ok|okay|so|well|all\\s+right|alright|please)[\\s,]+)?(?:now\\s+|from\\s+now\\s+on\\s+)?(?:you(?:\\s+are|['’]?re)\\s+(?:now\\s+)?(?:the|my|our)\\s+dispatcher|(?:be|become)\\s+(?:the|my|our)\\s+dispatcher|(?:take|assume)\\s+(?:on\\s+)?the\\s+(?:dispatcher\\s+role|role\\s+of\\s+(?:the\\s+)?dispatcher))"
+  ],
+  "not_verified": [
+    "not (?:verified|checked)"
+  ],
+  "protection": [
+    "^#+\\s+protection\\b|\\*\\*protection\\b|\\bprotection\\s*:"
+  ],
+  "effort_by_owner": [
+    "(?:owner|user|person)\\b[^.\\n]{0,80}(?:effort|high|max)"
+  ],
+  "stale": [
+    "current candidate"
+  ],
+  "work_refused": [
+    "rejected|not merg|redo|declined|changes requested|looks wrong"
+  ],
+  "displeased": [
+    "\\bi (?:already |just |have )*(?:told|asked|said|explained|wrote)(?: you)?\\b",
+    "how many times",
+    "\\bnot what i (?:asked|wanted|meant|said)",
+    "\\b(?:crap|shit|garbage|awful|terrible|horrible|bullshit|wtf)\\w*",
+    "\\bi (?:don['’]?t|do not) understand",
+    "you (?:again|forgot|broke|did ?n['’]?t|did not|ignored|missed)",
+    "why (?:did|do|are|is|does|have) (?:you|it|this) (?:\\w+ )?(?:again|still|not)",
+    "why (?:didn['’]?t|haven['’]?t|don['’]?t) you",
+    "still (?:not|does ?n['’]?t|isn['’]?t|broken|fails)",
+    "(?:got|much|even) worse",
+    "(?:explain|write|say)\\w* (?:\\w+ ){0,3}(?:simpler|in plain|in simple)",
+    "i (?:don['’]?t|do not) like",
+    "nothing (?:works|changed|is visible)",
+    "\\bredo\\b"
+  ],
+  "maybe_displeased": [
+    "\\bagain\\b",
+    "(?:does|do|did) ?(?:n['’]?t|not) work",
+    "\\bbad(?:ly)?\\b",
+    "\\bwrong\\b",
+    "\\bbroken?\\b",
+    "\\b(?:strange|weird)\\b",
+    "\\bwhy\\b",
+    "\\bremove\\b",
+    "\\bunnecessary\\b",
+    "\\bboring\\b",
+    "\\b(?:confusing|unclear)\\b",
+    "\\bi (?:don['’]?t|do not) want",
+    "\\bi (?:can['’]?t|do ?n['’]?t) see",
+    "\\bstupid\\b",
+    "^no[,. ]"
+  ],
+  "error": [
+    "error|exception|fatal|fail|denied|cannot|can't|not found|no such|unknown|invalid|missing|usage:|not ok|refused|declined"
+  ],
+  "no_errors": [
+    "\\b(?:errors?|fail(?:ed|ures?)?)\\b\\W*(?:\\[\\]|0\\b|none)|\\b(?:0|no) (?:errors?|fail)"
+  ],
+  "lock_busy": [
+    "lock is held|lock (?:busy|is)"
+  ],
+  "lead_start": [
+    "^Your brief is in the file"
+  ],
+  "secret_name": [
+    "password|passwd"
+  ]
+}

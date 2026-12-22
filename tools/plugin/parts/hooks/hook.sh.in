@@ -4,7 +4,8 @@
 #   hook.sh prompt [codex] | start | guards <name>… | watch <seconds> | switch on|off
 [ -n "${UML_ROLE:-}" ] && exit 0
 # A chat opened in the person's own folder (hub.json, no dispatcher code of its own) works with that folder and the state it names:
-# the same rule as personal.settle.
+# the same rule as personal.settle. Anyone can put a hub.json into a repository, so it counts only if the state is right in
+# ~/.local/state and knows this folder as its own, or the person named the folder in AGENT_DISPATCH_HOME. Otherwise it is an ordinary folder.
 here=${CLAUDE_PROJECT_DIR:-$PWD}
 home=
 while [ -n "$here" ]; do
@@ -14,10 +15,17 @@ done
 if [ -n "$home" ]; then
   named=$(sed -n 's/.*"state" *: *"\([^"]*\)".*/\1/p' "$home/hub.json" | head -n 1)
   case $named in "~/"*) named=$HOME/${named#"~/"} ;; esac
-  [ -z "$named" ] || UML_STATE=${UML_STATE:-$named}
+  named=${named:-$HOME/.local/state/agent-dispatch-plugin}
+  case $named in "$HOME/.local/state/"*) short=${named#"$HOME/.local/state/"} ;; *) short= ;; esac
+  case $short in ''|.*|*/*) home= ;; esac
+  if [ -n "$home" ] && [ "${AGENT_DISPATCH_HOME:-}" != "$home" ]; then
+    grep -qF "\"home\": \"$home\"" "$named/core/engine.json" 2>/dev/null || home=
+  fi
+fi
+if [ -n "$home" ]; then
+  UML_STATE=${UML_STATE:-$named}
   AGENT_DISPATCH_HOME=${AGENT_DISPATCH_HOME:-$home}
-  export AGENT_DISPATCH_HOME
-  [ -z "${UML_STATE:-}" ] || export UML_STATE
+  export AGENT_DISPATCH_HOME UML_STATE
 fi
 state=${UML_STATE:-$HOME/.local/state/agent-dispatch-plugin}
 engine=$state/core
@@ -35,6 +43,7 @@ switch)
 prompt)
   input=$(cat)
   [ -n "$home" ] || case $input in *[Dd]ispatch*) ;; *) exit 0 ;; esac  # there the person may say it in their own language
+  [ ! -e "$state/off" ] || case $input in *agent-dispatch:*) ;; *) exit 0 ;; esac
   printf '%s' "$input" | python3 -B "$root/core/tools/dispatch/engine.py" claim "${1:-claude}"
   exit 0 ;;
 esac

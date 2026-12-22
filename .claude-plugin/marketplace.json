@@ -1,0 +1,14 @@
+{
+  "name": "agent-dispatch",
+  "owner": {
+    "name": "rataysh"
+  },
+  "description": "One chat runs many others: a dispatcher starts an agent per task in its own terminal, brings its questions as a numbered list, checks and merges the result.",
+  "plugins": [
+    {
+      "name": "agent-dispatch",
+      "source": "./plugins/agent-dispatch",
+      "description": "One chat runs many others: a dispatcher starts an agent per task in its own terminal, brings its questions as a numbered list, checks and merges the result."
+    }
+  ]
+}

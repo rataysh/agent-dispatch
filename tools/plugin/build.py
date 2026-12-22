@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""The plugin agent-dispatch from this repository: `build.py [<folder>] [--with retro] [--with binary]`, `dist/` by default.
+"""The plugin agent-dispatch from this repository: `build.py [--check]` or `build.py <folder> [--with retro] [--with binary]`.
 
-The result is a catalogue of plugins: `.claude-plugin/marketplace.json` and `plugins/agent-dispatch/`. The code is not forked: `core/` is the same
-files git has here (without tests, the demo project and the installer), the rest is from `parts/`. retro and a built agent-term are added only on request:
-the plugin catalogues have doubts about the review of chats and hold back binary files.
+The result is a catalogue of plugins: `.claude-plugin/marketplace.json` and `plugins/agent-dispatch/`. Without a folder it is made in this repository
+and committed: people install the plugin straight from the git server. The code is not forked: `core/` is the same files git has here (without tests, the
+demo project and the installer), README is the one of the repository, the rest is from `parts/`. retro and a built agent-term are added only on request
+and only in another folder: the plugin catalogues have doubts about the review of chats and hold back binary files.
 """
 from __future__ import annotations
 
@@ -11,6 +12,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shutil
 import subprocess
@@ -26,6 +28,7 @@ CORE = (".claude/hooks/", "stacks/", "tools/agent-hooks/", "tools/agent-term/", 
         "tools/worktree/", "tools/worktree-gc/", "work/_template/")
 FILES = (".gitignore", "LICENSE", "THIRD_PARTY.md")
 SKIP = re.compile(r"(^|/)(test_[^/]*\.py|testdata/.*|testkit\.py|hook_testkit\.py)$|^stacks/README\.md$|^tools/dispatch/chat-settings\.json$")
+LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s#]+)(#[^)\s]*)?\)")
 WATCH = 604800  # seconds; the same as the watcher in chat-settings.json
 
 
@@ -88,12 +91,35 @@ def known() -> list[str]:
 
 def clear(dest: Path) -> None:
     """Only an earlier build is replaced."""
-    if not dest.exists() or not any(dest.iterdir()):
-        return
-    if sorted(p.name for p in dest.iterdir() if p.name != ".DS_Store") != [".claude-plugin", "plugins"] or [p.name for p in (dest / "plugins").iterdir()] != [NAME]:
+    names = sorted(p.name for p in dest.iterdir() if p.name != ".DS_Store") if dest.exists() else []
+    if dest != REPO and names and (names != [".claude-plugin", "plugins"] or [p.name for p in (dest / "plugins").iterdir()] != [NAME]):
         raise Refused(f"{dest} is not empty, and it is not an earlier build of the plugin")
-    for old in (".claude-plugin", "plugins"):
-        shutil.rmtree(dest / old)
+    shutil.rmtree(dest / "plugins" / NAME, ignore_errors=True)
+    (dest / ".claude-plugin/marketplace.json").unlink(missing_ok=True)
+
+
+def place(rel: str) -> str:
+    """Where a file of the repository is in the plugin."""
+    return rel if rel in ("README.md", *FILES[1:]) else f"core/{rel}"
+
+
+def links(plugin: Path) -> None:
+    """Links of the documents as they are in the plugin: to a file that is not in it — only the words."""
+    back = {place(rel): rel for rel in known()}
+    for path in plugin.rglob("*.md"):
+        here = path.relative_to(plugin).as_posix()
+        if here not in back:
+            continue
+
+        def there(m: re.Match) -> str:
+            if re.match(r"[a-z]+:", m[3]):
+                return m[0]
+            rel = posixpath.normpath(posixpath.join(posixpath.dirname(back[here]), m[3])).removeprefix(f"plugins/{NAME}/")
+            found = next((p for p in (place(rel), rel) if (plugin / p).exists()), None)
+            if found is None:
+                return "" if m[1] else m[2]
+            return f"{m[1]}[{m[2]}]({posixpath.relpath(found, posixpath.dirname(here) or '.')}{m[4] or ''})"
+        path.write_text(LINK.sub(there, path.read_text(encoding="utf-8")), encoding="utf-8")
 
 
 def build(dest: Path, extra: tuple[str, ...] = ()) -> Path:
@@ -103,8 +129,8 @@ def build(dest: Path, extra: tuple[str, ...] = ()) -> Path:
     plugin = dest / "plugins" / NAME
     core = (*CORE, *(("tools/retro/",) if "retro" in extra else ()))
     for rel in known():
-        if (rel.startswith(core) or rel in FILES) and not SKIP.search(rel):
-            target = plugin / rel if rel in FILES[1:] else plugin / "core" / rel
+        if (rel.startswith(core) or rel in FILES or rel == "README.md") and not SKIP.search(rel):
+            target = plugin / place(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, target)
     for path in sorted(PARTS.rglob(f"*{SUFFIX}")):
@@ -125,9 +151,22 @@ def build(dest: Path, extra: tuple[str, ...] = ()) -> Path:
     write(dest / ".claude-plugin/marketplace.json", dump({
         "name": NAME, "owner": manifest["author"], "description": manifest["description"],
         "plugins": [{"name": NAME, "source": f"./plugins/{NAME}", "description": manifest["description"]}]}))
+    shutil.copy(REPO / "tools/plugin/icon.png", plugin / ".claude-plugin/icon.png")
+    links(plugin)
     if "binary" in extra:
         binary(plugin)
     return plugin
+
+
+def stale() -> list[str]:
+    """Files of the committed plugin that differ from what the sources give now."""
+    def tree(root: Path) -> dict[str, tuple]:
+        files = [root / ".claude-plugin/marketplace.json", *(root / "plugins" / NAME).rglob("*")]
+        return {p.relative_to(root).as_posix(): (p.read_bytes(), os.access(p, os.X_OK)) for p in files if p.is_file() and p.name != ".DS_Store" and "__pycache__" not in p.parts}
+    with tempfile.TemporaryDirectory() as tmp:
+        build(Path(tmp))
+        now, made = tree(REPO), tree(Path(tmp))
+    return sorted(rel for rel in {*now, *made} if now.get(rel) != made.get(rel))
 
 
 def binary(plugin: Path) -> None:
@@ -150,11 +189,19 @@ def binary(plugin: Path) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("folder", type=Path, nargs="?", default=REPO / "dist")
+    parser.add_argument("folder", type=Path, nargs="?", default=REPO)
+    parser.add_argument("--check", action="store_true", help="is the plugin in this repository the same as its sources")
     parser.add_argument("--with", dest="extra", action="append", default=[], choices=EXTRA)
     args = parser.parse_args(argv)
+    dest = args.folder.expanduser().resolve()
     try:
-        print(f"plugin: {build(args.folder.expanduser().resolve(), tuple(args.extra))}")
+        if args.check:
+            if old := stale():
+                raise Refused("the plugin in the repository is older than its sources, run tools/plugin/build.py: " + ", ".join(old[:10]))
+            return 0
+        if args.extra and dest == REPO:
+            raise Refused("--with needs a folder: the plugin in this repository is the ordinary one")
+        print(f"plugin: {build(dest, tuple(args.extra))}")
     except Refused as e:
         print(f"build: {e}", file=sys.stderr)
         return 1

@@ -1,0 +1,116 @@
+# agent-dispatch
+
+A plugin for **Claude Code** and **Codex**: one chat runs many others. You give a task to the **dispatcher** chat; it starts an agent for it in a separate terminal, brings you the agent's questions as a numbered list, runs the project's checks and hands over the result. You keep working in your own folders: no files of the plugin are added to them.
+
+**Status: an experiment**, one person's working setup, shared as is. macOS; on Linux nobody has worked with it yet; no Windows. The first start builds a small program with Rust.
+
+## Who it is for
+
+People who already use Claude Code or Codex, want several tasks going at once, and do not want to watch several windows. It uses your ordinary subscription, no separate key; agents in parallel use it up faster, and the plugin does not limit that.
+
+## Install
+
+You need:
+
+- macOS (or Linux, at your own risk), `git`;
+- Python 3.12, or late releases of 3.10 and 3.11, as `python3`. The one that comes with macOS is older: `brew install python`;
+- Rust 1.78+ and a C compiler, once, for the terminal holder: `brew install rust`, `xcode-select --install`. Ubuntu, Debian: [rustup](https://rustup.rs) and `sudo apt install build-essential`;
+- [Claude Code](https://code.claude.com/docs), logged in: agents are Claude Code by default. If you work in Codex only, its agents are Codex too.
+
+First read [what it may do on your computer](#safety).
+
+**Claude Code**, in a terminal:
+
+```bash
+claude plugin marketplace add https://github.com/rataysh/agent-dispatch
+claude plugin install agent-dispatch@agent-dispatch
+```
+
+**Codex**:
+
+```bash
+codex plugin marketplace add https://github.com/rataysh/agent-dispatch
+codex plugin add agent-dispatch@agent-dispatch
+```
+
+At the next start Codex asks you to review the plugin's hooks. Without them everything works except the guards and the memory of the dispatcher's chat.
+
+Or give the link to your agent: "Install this: https://github.com/rataysh/agent-dispatch". It follows INSTALL.md.
+
+## First run
+
+1. Open a new chat, in any folder, and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`). This chat is the dispatcher now; other chats stay ordinary.
+2. Write "connect ~/Documents/site" — a git repository or an ordinary folder. The dispatcher says what is left to you: open that folder once in the program that will work there and answer that you trust it. Tell it also which command tests the project, if there is one.
+3. Give a task in plain words, in any language: "in site, make the header sticky". The first start builds the terminal holder: up to a minute, a few Rust libraries are downloaded.
+4. Questions come with numbers: "go 1", "2 — no, the blue one". "What is running?" shows the rest.
+
+| | A git repository with a server | An ordinary folder |
+| --- | --- | --- |
+| Where the agent works | in a separate copy, several at once | in the folder itself, one at a time |
+| The result | a branch on that server; you merge it | already in the folder |
+| The way back | do not merge the branch | a snapshot before the work: "bring it back" |
+
+If you ask to connect a repository as your own, finished work goes straight into its main branch after the checks. Say "show me first" in a task to hold it.
+
+**Claude Code or Codex as the dispatcher.** Claude Code is the main way: the chat wakes up by itself when an agent finishes or asks. In Codex it waits up to 15 minutes after a start; later ask "what is new?".
+
+To look at an agent's screen, ask the dispatcher for the command; leave the screen with Ctrl-].
+
+## Switch off, update, remove
+
+**Off and on:** `/agent-dispatch:off` and `/agent-dispatch:on`, or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Agents that work at that moment finish and wait. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
+
+**Update:** agents that are working keep the version they started with.
+
+```bash
+claude plugin marketplace update agent-dispatch && claude plugin update agent-dispatch@agent-dispatch
+codex plugin marketplace upgrade agent-dispatch && codex plugin add agent-dispatch@agent-dispatch
+```
+
+**Remove:** first ask the dispatcher what is running and to stop it, then:
+
+```bash
+claude plugin uninstall agent-dispatch@agent-dispatch && claude plugin marketplace remove agent-dispatch
+codex plugin remove agent-dispatch@agent-dispatch && codex plugin marketplace remove agent-dispatch
+```
+
+Your folders stay. Delete them if you do not need them:
+
+| Folder | What is in it |
+| --- | --- |
+| `~/agent-dispatch` | yours: the list of projects, rules, backlog, projects' cards. It is not a repository and has no address to be sent to |
+| `~/.local/state/agent-dispatch-plugin` | tasks, your answers, reports, snapshots of ordinary folders, a working copy of the tool |
+| `~/agent-copies/agent-dispatch-plugin` | the copies agents work in. Look for work that is not sent yet before deleting |
+
+In a connected git repository there may also be local branches `wt/*` (`git worktree prune`, then delete those you do not need). Rust keeps the downloaded libraries in `~/.cargo`.
+
+## Safety
+
+- **Agents have your rights.** A Claude agent runs commands, writes files and reads the web without asking and without a sandbox. Everything you can open, it can open, `~/.ssh` included. In an ordinary folder it changes your real files; the snapshot is of that folder only. A Codex agent works in the sandbox of Codex and never asks for more. Hooks and settings a project brings in its own `.claude` may work in its agents too.
+- **The guards catch mistakes, not intent.** Hooks stop the dispatcher and Claude agents from force-pushing, skipping git hooks, writing keys into files, working outside the task's files, publishing without your word. In Codex the dispatcher's guards see commands only, not edits of files, and only if you approved the hooks. An agent talked into it by a malicious page can get around them. The real border is on the server: protect the main branch there.
+- **Other chats:** the plugin's hook starts in every chat, and leaves at once unless the chat is the dispatcher. It stores nothing from them. A message with the word "dispatch" is also checked by a local script: is it an appointment. Besides the command, a message that is only "you are the dispatcher" or begins with `/dispatch` appoints the chat.
+- **What runs on your computer:** the project's own checks at `merge`, outside any sandbox. They include tests the agent has just written, so at this step the code of a Codex agent leaves its sandbox too. In the dispatcher's chat, a watcher that waits for agents for up to 7 days and clears the copies and terminals of finished tasks. The terminal holder, built on your computer from [its sources](core/tools/agent-term/README.md): no server, no network port.
+- **What leaves your computer:** the plugin has no server and no statistics. What agents read goes to Anthropic through Claude Code, or to OpenAI through Codex. `git` fetches and pushes to the servers of your own projects. The first build downloads Rust libraries from crates.io. Check the rules of your employer.
+- **What it does not change:** settings of Claude Code and Codex. It only reads there whether you trust a folder and whether the plugin is on.
+- **Snapshots are full copies** of an ordinary folder, files with keys included. The last 5 stay in the state folder, readable only by you, also after you remove the plugin.
+
+## Not tested
+
+- Linux: built and tested on Ubuntu 24.04 once, in December 2026, before it became a plugin, with stub programs in place of the agents. Real work was on macOS only.
+- Codex as the dispatcher with approved hooks: a live chat without them took a task, a question, an answer and a merge (Codex 0.179.0, one run).
+- The desktop app: whether the dispatcher chat wakes up there by itself. The terminal does.
+- Python 3.10 and 3.11; a company GitHub with SSO or a server other than GitHub.
+
+Agents do not survive a reboot. There is no window with tabs.
+
+## The second way: a copy of this repository
+
+Before the plugin this repository was cloned whole and became a workshop: its own rules, projects inside it, the review of chats (`retro`). That still works, for those who want to change the tool itself: docs/from-source.md. Most people need the plugin.
+
+## Change this repository
+
+The plugin in `plugins/` is built, do not edit it there: change the sources, then `python3 tools/plugin/build.py`; more in tools/plugin/README.md. Files, file names and commit messages are in English only; `git config core.hooksPath tools/english/hooks` holds that. GitHub checks nothing by itself here: `gh workflow run check.yml --ref <branch>` starts the tests of Linux and macOS.
+
+## License
+
+[MIT](LICENSE). Libraries: [THIRD_PARTY.md](THIRD_PARTY.md).

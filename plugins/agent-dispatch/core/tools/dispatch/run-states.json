@@ -1,0 +1,5 @@
+{
+  "_comment": "States of a run runs/<run_id>.json (field state). One source: tools/dispatch/cards.py reads it for dispatch and worktree-gc; the list is fixed in CONTRACT.md.",
+  "active": ["starting", "running"],
+  "finished": ["done", "stopped", "merged", "failed", "finished", "cancelled", "rejected"]
+}

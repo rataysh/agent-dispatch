@@ -1,0 +1,76 @@
+#!/bin/sh
+# The only hook of the plugin. An ordinary chat leaves in its first lines: nothing here speaks unless the chat is the dispatcher
+# (dispatcher.json) or the person appoints it. Launched agents (UML_ROLE) have hooks of their own.
+#   hook.sh prompt [codex] | start | guards <name>… | watch <seconds> | switch on|off
+[ -n "${UML_ROLE:-}" ] && exit 0
+# A chat opened in the person's own folder (hub.json, no dispatcher code of its own) works with that folder and the state it names:
+# the same rule as personal.settle. Anyone can put a hub.json into a repository, so it counts only if the state is right in
+# ~/.local/state and knows this folder as its own, or the person named the folder in AGENT_DISPATCH_HOME. Otherwise it is an ordinary folder.
+here=${CLAUDE_PROJECT_DIR:-$PWD}
+home=
+while [ -n "$here" ]; do
+  if [ -f "$here/hub.json" ]; then [ -e "$here/tools/dispatch" ] || home=$here; break; fi
+  here=${here%/*}
+done
+if [ -n "$home" ]; then
+  named=$(sed -n 's/.*"state" *: *"\([^"]*\)".*/\1/p' "$home/hub.json" | head -n 1)
+  case $named in "~/"*) named=$HOME/${named#"~/"} ;; esac
+  named=${named:-$HOME/.local/state/agent-dispatch-plugin}
+  case $named in "$HOME/.local/state/"*) short=${named#"$HOME/.local/state/"} ;; *) short= ;; esac
+  case $short in ''|.*|*/*) home= ;; esac
+  if [ -n "$home" ] && [ "${AGENT_DISPATCH_HOME:-}" != "$home" ]; then
+    grep -qF "\"home\": \"$home\"" "$named/core/engine.json" 2>/dev/null || home=
+  fi
+fi
+if [ -n "$home" ]; then
+  UML_STATE=${UML_STATE:-$named}
+  AGENT_DISPATCH_HOME=${AGENT_DISPATCH_HOME:-$home}
+  export AGENT_DISPATCH_HOME UML_STATE
+fi
+state=${UML_STATE:-$HOME/.local/state/agent-dispatch-plugin}
+engine=$state/core
+root=$(cd "$(dirname "$0")/.." && pwd) || exit 0
+event=${1:-}
+[ $# -gt 0 ] && shift
+
+case $event in
+switch)
+  if [ -x "$engine/tools/dispatch/dispatch" ]; then exec "$engine/tools/dispatch/dispatch" "$1"; fi
+  mkdir -p "$state" && chmod 700 "$state" || exit 1
+  case $1 in off) echo "before the first use" >"$state/off" ;; on) rm -f "$state/off" ;; *) exit 2 ;; esac
+  echo "agent-dispatch is $1; it has not been used on this machine yet."
+  exit 0 ;;
+prompt)
+  input=$(cat)
+  [ -n "$home" ] || case $input in *[Dd]ispatch*) ;; *) exit 0 ;; esac  # there the person may say it in their own language
+  [ ! -e "$state/off" ] || case $input in *agent-dispatch:*) ;; *) exit 0 ;; esac
+  printf '%s' "$input" | python3 -B "$root/core/tools/dispatch/engine.py" claim "${1:-claude}"
+  exit 0 ;;
+esac
+
+[ -e "$state/off" ] && exit 0
+[ -f "$state/dispatcher.json" ] || exit 0
+input=$(cat)
+sid=$(sed -n 's/^ *"session_id": *"\([^"]*\)".*/\1/p' "$state/dispatcher.json")
+[ -n "$sid" ] || exit 0
+case $input in *"$sid"*) ;; *) exit 0 ;; esac
+
+case $event in
+start)
+  printf '%s' "$input" | python3 -B "$root/core/tools/dispatch/engine.py" refresh
+  said=$(printf '%s' "$input" | python3 -B "$engine/.claude/hooks/recall.py")
+  [ -z "$said" ] || printf '%s\nThe command: %s\nHow to work: %s — read it again, it is not in your memory any more.\n' "$said" "$engine/tools/dispatch/dispatch" "$root/skills/dispatch/SKILL.md"
+  exit 0 ;;
+guards)
+  for name in "$@"; do
+    said=$(printf '%s' "$input" | UML_ALL_HOOKS=1 sh "$engine/tools/agent-hooks/hub-hook.sh" "$name.py")
+    code=$?
+    [ -z "$said" ] || printf '%s\n' "$said"
+    [ $code -eq 0 ] && [ -z "$said" ] || exit $code
+  done
+  exit 0 ;;
+watch)
+  printf '%s' "$input" | "$engine/tools/agent-hooks/wake.sh" "$1"
+  exit $? ;;
+esac
+exit 0

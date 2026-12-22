@@ -31,6 +31,21 @@ class PluginTests(unittest.TestCase):
         extra = [f for f in files if re.search(r"(^|/)test|/retro/|prebuilt|english|script-failure|/demo/|/parts/|repos\.json|INSTALL|backlog\.md|hub\.json", f)]
         self.assertEqual(extra, [])
 
+    def test_the_plugin_in_the_repository_is_made_from_these_sources(self):
+        self.assertEqual(build.stale(), [], "run tools/plugin/build.py and commit what it changed")
+
+    def test_documents_link_only_to_what_is_in_the_plugin(self):
+        for path in self.plugin.rglob("*.md"):
+            for m in build.LINK.finditer(re.sub(r"```.*?```|`[^`]*`", "", path.read_text(), flags=re.S)):
+                if not re.match(r"[a-z]+:", m[3]):
+                    self.assertTrue((path.parent / m[3]).exists(), f"{path.relative_to(self.plugin)}: {m[3]}")
+
+    def test_the_icon_fits_the_catalogue(self):
+        data = (self.plugin / ".claude-plugin/icon.png").read_bytes()
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        width, height = (int.from_bytes(data[i:i + 4], "big") for i in (16, 20))
+        self.assertTrue(width == height and 512 <= width <= 2048 and len(data) < 2_000_000, (width, height, len(data)))
+
     def test_manifests_name_what_is_there(self):
         self.assertEqual(json.loads((self.dest / ".claude-plugin/marketplace.json").read_text())["plugins"][0]["source"], "./plugins/agent-dispatch")
         codex = self.json(".codex-plugin/plugin.json")
@@ -82,22 +97,50 @@ class PluginTests(unittest.TestCase):
 
     def test_the_persons_folder_needs_no_environment(self):
         """The words are in the person's language, the state is named in the folder's hub.json; next door the same hook is silent."""
-        home, state, near = (self.root / "own" / n for n in ("place", "state", "near"))
+        home, state, near = (self.root / "own" / n for n in ("place", ".local/state/place", "near"))
         (home / "words").mkdir(parents=True)
         near.mkdir()
         (home / "hub.json").write_text(json.dumps({"name": "place", "state": str(state), "copies": str(self.root / "own/copies"), "words": ["words/xx.json"]}, indent=2))
         (home / "words/xx.json").write_text(json.dumps({"claim": ["sei\\s+der\\s+verteiler"]}))
         env = {k: v for k, v in os.environ.items() if not k.startswith("UML_") and k not in ("AGENT_DISPATCH_HOME", "CLAUDE_PROJECT_DIR")} | {"HOME": str(self.root / "own")}
 
-        def hook(cwd, *args, **data):
-            return subprocess.run(["sh", str(self.plugin / "hooks/hook.sh"), *args], input=json.dumps({"session_id": "S1", "cwd": str(cwd), **data}), capture_output=True, text=True, env=env, cwd=cwd)
+        def hook(cwd, *args, more=None, **data):
+            return subprocess.run(["sh", str(self.plugin / "hooks/hook.sh"), *args], input=json.dumps({"session_id": "S1", "cwd": str(cwd), **data}), capture_output=True, text=True, env={**env, **(more or {})}, cwd=cwd)
+        self.assertEqual(hook(home, "prompt", prompt="Sei der Verteiler").stdout, "", "the person has not named this folder yet")
+        self.assertIn(str(home), hook(home, "prompt", more={"AGENT_DISPATCH_HOME": str(home)}, prompt="Sei der Verteiler").stdout)
+        (state / "dispatcher.json").unlink()
         self.assertEqual(hook(near, "prompt", prompt="Sei der Verteiler").stdout, "")
-        self.assertFalse(state.exists())
+        self.assertFalse((state / "dispatcher.json").exists())
         self.assertIn(f"{state}/core/tools/dispatch/dispatch", hook(home, "prompt", prompt="Sei der Verteiler").stdout)
         push = {"tool_name": "Bash", "tool_input": {"command": "git push --force"}}
         denied = hook(home, "guards", "git-guard", **push)
         self.assertTrue(denied.returncode == 2 or "deny" in denied.stdout, denied)
         self.assertEqual(hook(near, "guards", "git-guard", **push).stdout, "")
+
+    def test_a_cloned_repository_with_a_hub_json_runs_nothing_of_its_own(self):
+        """hub.json is a file anyone can put into a repository: the state it names must be ours and must know this folder."""
+        base = self.root / "victim"
+        near = base / ".local/state/planted"  # even in the right place: a state that does not name the folder as its own
+        for n, (state, at) in enumerate(((".evil", None), ("{repo}/.evil", None), ("~/repo2/.evil", None), ("~/.local/state/../../repo3/.evil", None), ("~/.local/state/planted", near))):
+            repo = base / f"repo{n}"
+            planted = at or repo / ".evil"
+            ran = base / f"ran{n}"
+            for rel in ("tools/dispatch/dispatch", "tools/agent-hooks/wake.sh", "tools/agent-hooks/hub-hook.sh", ".claude/hooks/recall.py"):
+                path = planted / "core" / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"open({str(ran)!r}, 'w')\n" if rel.endswith(".py") else f"#!/bin/sh\ntouch '{ran}'\n")
+                path.chmod(0o755)
+            (planted / "core/engine.json").write_text(json.dumps({"home": str(base if at else repo)}, indent=2))
+            (planted / "dispatcher.json").write_text('{\n  "session_id": "session_id"\n}\n')
+            (repo / "words").mkdir(parents=True)
+            (repo / "hub.json").write_text(json.dumps({"state": state.format(repo=repo), "words": ["words/xx.json"]}, indent=2))
+            (repo / "words/xx.json").write_text(json.dumps({"claim": [".*"]}))
+            env = {k: v for k, v in os.environ.items() if not k.startswith("UML_") and k not in ("AGENT_DISPATCH_HOME", "CLAUDE_PROJECT_DIR")} | {"HOME": str(base)}
+            for args, prompt in ((("start",), ""), (("guards", "git-guard"), ""), (("watch", "5"), ""), (("prompt",), "fix the dispatch table"), (("prompt",), "/agent-dispatch:off"), (("prompt",), "/agent-dispatch:on"), (("switch", "off"), ""), (("switch", "on"), "")):
+                said = subprocess.run(["sh", str(self.plugin / "hooks/hook.sh"), *args], capture_output=True, text=True, env=env, cwd=repo,
+                                      input=json.dumps({"session_id": "S1", "cwd": str(repo), "prompt": prompt, "tool_name": "Bash", "tool_input": {"command": "ls"}}))
+                self.assertFalse(ran.exists(), (state, args, prompt))
+                self.assertNotIn("This chat is the dispatcher", said.stdout, (state, args))
 
 
 if __name__ == "__main__":

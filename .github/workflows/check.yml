@@ -38,7 +38,7 @@ jobs:
           done
           python3 -B tools/repo-hygiene/check.py || failed=1
           exit $failed
-      - name: Commands of INSTALL.md, steps 2 and 3
+      - name: Commands of docs/from-source.md, step 1 and the build
         if: ${{ !cancelled() }}
         run: |
           git checkout -q -B main
@@ -46,15 +46,16 @@ jobs:
           git config --global user.email check@example.com
           python3 - > "$RUNNER_TEMP/steps.sh" <<'EOF'
           import os, re
-          steps = open("INSTALL.md").read().split("\n## 2.")[1].split("\n## 4.")[0]
-          print("\n".join(re.findall(r"```bash\n(.*?)```", steps, re.S)).replace("<the link you were given>", os.environ["GITHUB_WORKSPACE"]))
+          steps = open("docs/from-source.md").read().split("\n## 1.")[1].split("\n## 2.")[0]
+          print("\n".join(re.findall(r"```bash\n(.*?)```", steps, re.S)).replace("https://github.com/rataysh/agent-dispatch", os.environ["GITHUB_WORKSPACE"]))
+          print("python3 tools/dispatch/terminals.py build")
           EOF
           bash -eux "$RUNNER_TEMP/steps.sh"
           cd ~/my-hub
           python3 tools/dispatch/workshop.py | tee /dev/stderr | grep -q my-hub
           git status -sb | grep -qF 'main...origin/main'
           python3 tools/dispatch/terminals.py check
-      - name: Step 4, the machine (Claude Code is not installed here)
+      - name: Step 2, the machine (Claude Code is not installed here)
         if: ${{ !cancelled() }}
         run: |
           cd ~/my-hub

@@ -1,6 +1,7 @@
 """The person's own folder: how a chat finds it and what of it goes into the engine (engine.py)."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -25,11 +26,29 @@ def home_of(cwd) -> Path | None:
 def settle(cwd) -> Path | None:
     """The chat's own folder names the personal folder and the state; what is set in the environment is stronger (a trial, a test)."""
     home = home_of(cwd)
-    if home:
-        os.environ.setdefault("AGENT_DISPATCH_HOME", str(home))
-        if named := workshop.config(home).get("state"):
-            os.environ.setdefault("UML_STATE", str(Path(named).expanduser()))
+    state = own_state(home) if home else None
+    if state is None:
+        return None
+    os.environ.setdefault("AGENT_DISPATCH_HOME", str(home))
+    os.environ.setdefault("UML_STATE", str(state))
     return home
+
+
+def own_state(home: Path) -> Path | None:
+    """The state this folder's hub.json names; None — the folder is not the person's own. Code from it runs, and anyone can put a hub.json into
+    a repository: so the state is right in ~/.local/state and knows the folder as its own, or the person named it in AGENT_DISPATCH_HOME."""
+    base = Path.home() / ".local/state"
+    try:
+        named = workshop.config(home).get("state") or str(base / f"{workshop.BASE}-plugin")
+        state = Path(named).expanduser()
+        if state.parent != base or state.name.startswith("."):
+            return None
+        if os.environ.get("AGENT_DISPATCH_HOME") == str(home):
+            return state
+        mark = json.loads((state / "core/engine.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return state if isinstance(mark, dict) and mark.get("home") == str(home) else None
 
 
 def files(home: Path) -> dict[str, Path]:

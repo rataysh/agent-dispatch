@@ -1,0 +1,19 @@
+[package]
+name = "agent-term"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.78"
+publish = false
+description = "Terminal holder for agents: one small process per terminal, no daemon, no network"
+
+[dependencies]
+libc = "0.2"
+serde_json = "1"
+vt100 = "=0.16.2"
+vte = "=0.15.0"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

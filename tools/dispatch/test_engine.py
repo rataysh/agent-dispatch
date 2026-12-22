@@ -195,16 +195,20 @@ class TestClaim(installed.Installed):
 
     def test_the_persons_folder_names_itself_its_state_and_its_words(self):
         """Nothing is set in the environment: the chat is opened in the folder, the person speaks their language."""
-        home, state = self.root / "my-place", self.root / "my-state"
+        home, state = self.root / "my-place", self.root / ".local/state/my-state"
         foreign.write(home, {"hub.json": json.dumps({"name": "my-place", "state": str(state), "copies": str(self.root / "my-copies"), "words": ["words/xx.json"]}),
                              "words/xx.json": json.dumps({"claim": ["sei\\s+der\\s+verteiler"]}), "deep/a.txt": "a"})
         (self.source.parent / "skills/dispatch").mkdir(parents=True)
         (self.source.parent / "skills/dispatch/SKILL.md").write_text("how\n")
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ["HOME"])
+        os.environ["HOME"] = str(self.root)
         for k in ("UML_STATE", "AGENT_DISPATCH_HOME", "UML_WORKTREES"):
             self.addCleanup(os.environ.__setitem__, k, os.environ[k]) if k in os.environ else None
             os.environ.pop(k, None)
         self.assertEqual(self.claim("wie geht es dem verteiler", cwd=home), "")
+        self.assertEqual(self.claim("Ok. Sei der Verteiler", cwd=home), "", "a hub.json alone, as in a cloned repository, means nothing")
         self.assertFalse(state.exists())
+        self.assertTrue(self.claim("Sei der Verteiler", "S0", cwd=home, env={"AGENT_DISPATCH_HOME": str(home)}))
         said = self.claim("Ok. Sei der Verteiler", cwd=home / "deep")
         self.assertIn(str(self.source.parent / "skills/dispatch/SKILL.md"), said)
         self.assertEqual(json.loads((state / "dispatcher.json").read_text())["session_id"], "S1")

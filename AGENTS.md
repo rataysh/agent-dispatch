@@ -1,6 +1,6 @@
 # AGENTS — for Codex
 
-The workshop's common rules are in [CLAUDE.md](CLAUDE.md), read it. Installation — [INSTALL.md](INSTALL.md).
+The workshop's common rules are in [CLAUDE.md](CLAUDE.md), read it. The person asked to install this — [INSTALL.md](INSTALL.md).
 
 If the variable `UML_ROLE` is set, you are a launched agent: do your task from `$UML_BRIEF`, the rest here is not about you.
 
