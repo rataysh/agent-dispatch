@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worktree-gc"))
 import dispatch_core as core  # noqa: E402
+import plain  # noqa: E402
 import rules  # noqa: E402
 import worktree_gc  # noqa: E402
 
@@ -66,6 +67,25 @@ def clean_copy(sh, paths, run: dict, close: bool, fresh: bool, sleep=time.sleep)
         return clean_free(sh, paths, run, close, fresh, sleep)
 
 
+def drop_disposable(sh, run: dict, close: bool, sleep=time.sleep) -> str:
+    """The folder's copy a researcher read: made to be thrown away, so nobody looks for work in it. '' — gone, otherwise why it stays."""
+    where = Path(run["worktree"]) / rules.repos.MOUNT
+    if not run.get("disposable") or not where.is_dir():
+        return ""
+    if why := rules.run_on(rules.Worktree(Path(run["worktree"])))[1]:
+        return f"{rules.Keep.RUN_OPEN.value} [{why}]"
+    if close and run.get("terminal"):
+        core.close_terminal(sh, run)
+    waited = 0.0
+    while (opened := rules.open_paths()) is None or rules.in_use(rules.Worktree(where), opened):
+        if opened is None or waited >= CLOSE_WAIT:
+            return (rules.Keep.NO_LSOF if opened is None else rules.Keep.IN_USE).value
+        sleep(2.0)
+        waited += 2.0
+    plain.drop(where)
+    return ""
+
+
 def clean_free(sh, paths, run: dict, close: bool, fresh: bool, sleep=time.sleep) -> str:
     """Remove the copy of a closed run; '' — removed, otherwise why it stays. close — its terminal may be closed."""
     if run.get("main_copy"):
@@ -73,6 +93,8 @@ def clean_free(sh, paths, run: dict, close: bool, fresh: bool, sleep=time.sleep)
     where = Path(run["worktree"])
     if not where.is_dir():
         return ""
+    if why := drop_disposable(sh, run, close, sleep):
+        return why
     try:
         parts = copy_parts(paths, where, fresh)
     except RuntimeError as e:
@@ -195,6 +217,8 @@ def preview(paths, snap: dict, only: list[str] = ()) -> list[str]:
             continue
         for main, tree, known in parts:
             rules.judge(main, tree, Path(os.getcwd()), time.time(), known, opened, nested=True)
+            if run.get("disposable"):  # its copy of the folder goes first, whatever is in it
+                tree.keep = [k for k in tree.keep if k not in (rules.Keep.DIRTY, rules.Keep.FILES)]
             if tree.keep == [rules.Keep.IN_USE] and core.agent_state(run, snap)[0] != "no terminal":
                 tree.keep = []  # it is its own terminal; if it is not, the cleanup stops
         tree = next((t for _, t, _ in parts if t.keep), parts[-1][1])  # one line per copy: the first reason to stay

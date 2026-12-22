@@ -37,11 +37,12 @@ The record in `runs/`, `status`, `inbox`, `send`, `answer`, `stop`, `recover` an
 | --- | --- | --- |
 | `claude` | `opus`, `medium` | all hub guards (`agent-settings.json`) |
 | `codex` | `gpt-6.3-astra`, `low` | the Codex sandbox without windows (`--ask-for-approval never`): writes to its copy, status, plan or report and git folders for the commit; no network in commands. No hub guards: Codex runs hooks only after the owner trusts them by hand |
-| `antigravity` | `gemini-4-neon-high` (effort is in the model name) | `auto` mode with a sandbox, settings for one launch (`--settings`), `git push` and `sudo` forbidden; hub guards — through `.agents/hooks.json` → [antigravity.py](../agent-hooks/antigravity.py) |
+| `antigravity` | `gemini-4-neon-high` (effort is in the model name) | `auto` mode with a sandbox, settings for one launch (`--settings`), `git push` and `sudo` forbidden; hub guards — through `.agents/hooks.json` → [antigravity.py](../agent-hooks/antigravity.py). A researcher — not `auto`, see below |
 
 - Full access (YOLO, `--dangerously-*`, bypass) is used by none of them. A risky command outside the sandbox in Antigravity may open a window — the watcher reports `waiting` with the window's text.
 - Codex and Antigravity commit to their branch, the dispatcher merges: `dispatch merge <run>`; the scope is checked there too.
 - `--role research` — research, opinion, review: reads the repository and the network, writes only `reports/<run>.md` and the status; does not accept `--scope` and `--outside`, `merge` refuses it. In Claude and Antigravity guards hold this, in Codex writing to the copy is possible, but the copy is disposable and is not merged.
+- A researcher of Antigravity: every command runs in the sandbox and without network, a request to leave it is refused; it sees its copy, its brief, report and status, but not other agents' reports; a tool that is not on the list in `antigravity.py` is refused; a guard that fails or is late refuses. Temporary folders of the machine are open to it, as to every sandbox.
 - Starting an agent past `start` (`agent-term terminal create` with an agent, `claude -p`, `codex exec`…) by the dispatcher and agents is rejected by `subagent-model-guard`; it does not touch ordinary chats.
 
 ## Merge gates
@@ -72,7 +73,7 @@ Moving a project: the repository with its history, `PROJECT.md`, `CLAUDE.md` and
 
 ## Projects that are ordinary folders
 
-A line in `folders` of `repos.json` (`{"notes": {"path": "~/notes"}}`): a folder without git, or git without a server ([plain.py](plain.py)). The card is `projects/<name>/PROJECT.md` of the workshop. The agent works in the folder itself, so one at a time and without workers. Before it starts, the folder is copied to `<state>/snapshots/<run>`; the last 5 are kept. `dispatch merge` runs `checks` and accepts the result where it lies. `dispatch undo <run>` lists what has changed since the snapshot, with `--apply` brings it back and compares file by file; what was undone is kept next to the snapshot.
+A line in `folders` of `repos.json` (`{"notes": {"path": "~/notes"}}`): a folder without git, or git without a server ([plain.py](plain.py)). The card is `projects/<name>/PROJECT.md` of the workshop. The agent works in the folder itself, so one at a time and without workers. Researchers of Codex and Antigravity read a disposable copy, `<worktree>/repos/<project>`, so several may read at once, also next to a lead; `clean` removes it without looking for work in it. For Codex the folders of other agents' reports, statuses and chats are closed, and its question about an untrusted folder gets the answer "Open restricted": it grants and saves nothing. Antigravity in an installed plugin starts only as a researcher. Before it starts, the folder is copied to `<state>/snapshots/<run>`; the last 5 are kept. `dispatch merge` runs `checks` and accepts the result where it lies. `dispatch undo <run>` lists what has changed since the snapshot, with `--apply` brings it back and compares file by file; what was undone is kept next to the snapshot.
 
 ## Installed as a plugin
 

@@ -28,14 +28,15 @@ class AntigravityTests(unittest.TestCase):
         sh(self.hub, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
         self.status, self.report = self.state / "status.md", self.state / "report.md"
 
-    def call(self, event, role="research", **data):
+    def call(self, event, role="research", more=None, **data):
         """The command of .agents/hooks.json itself, from its folder, as Antigravity runs it."""
         entry = json.loads(CONFIG.read_text())["hub-guards"][event][0]
         command = (entry.get("hooks") or [entry])[0]["command"]
         env = {k: v for k, v in os.environ.items() if not k.startswith(("UML_", "CLAUDE_"))}
         env.update(UML_STATE=str(self.state), UML_HUB=str(self.hub), UML_SCOPE="", UML_RUN="r", UML_PROJECT="hub",
                    UML_STATUS=str(self.status), UML_REPORT=str(self.report), UML_TURN_DIR=str(self.state / "turn"),
-                   UML_SETTINGS=str(ROOT / "tools/dispatch/agent-settings.json"))
+                   UML_SETTINGS=str(ROOT / "tools/dispatch/agent-settings.json"), UML_READS=os.pathsep.join([str(self.hub), str(self.report)]))
+        env.update(more or {})
         if role:
             env["UML_ROLE"] = role
         p = subprocess.run(["/bin/sh", "-c", command], cwd=CONFIG.parent, env=env, text=True, capture_output=True, timeout=60,
@@ -61,7 +62,7 @@ class AntigravityTests(unittest.TestCase):
     def test_files(self):
         for name in ("write_file", "edit_file"):
             self.assertEqual(self.tool(name, Path=str(self.hub / "CLAUDE.md"), Content="x")["decision"], "deny")
-            self.assertEqual(self.tool(name, Path=str(self.report), Content="x"), {})
+            self.assertEqual(self.tool(name, Path=str(self.report), Content="x"), {"decision": "auto_approve"})
 
     def test_turn_needs_a_status_once(self):
         self.call("PreInvocation", invocationNum=0)
@@ -76,7 +77,26 @@ class AntigravityTests(unittest.TestCase):
 
     def test_owner_chat_and_unknown_tools_pass(self):
         self.assertEqual(self.tool("run_command", None, CommandLine="git push --force"), {})
-        self.assertEqual(self.tool("view_file", Path="/x"), {})
+        self.assertEqual(self.tool("view_file", None, Path="/x"), {})
+        self.assertEqual(self.tool("view_file", "lead", Path="/x"), {})
+
+    def test_a_researcher_has_a_list_of_what_it_may(self):
+        other = self.state / "reports/other.md"
+        (self.hub / "way-out").symlink_to(self.state)
+        for name, args in (("read_file", {"Path": str(other)}), ("read_file", {"Path": f"{self.hub}/../reports/other.md"}), ("read_file", {"Path": str(self.hub / "way-out/x")}),
+                           ("read_file", {}), ("run_command", {"CommandLine": "ls", "BypassSandbox": True}), ("write_file", {"Path": str(other), "Content": "x"}),
+                           ("write_file", {"Path": str(self.state / "plans/x.md"), "Content": "x"}), ("invoke_subagent", {}), ("call_mcp_tool", {}), ("ask_question", {}), ("tomorrows_tool", {})):
+            self.assertEqual(self.tool(name, **args).get("decision"), "deny", (name, args))
+        for name, args in (("read_file", {"Path": str(self.hub / "CLAUDE.md")}), ("read_file", {"Path": str(self.report)}), ("search_web", {"query": "x"})):
+            self.assertEqual(self.tool(name, **args), {"decision": "auto_approve"}, (name, args))
+
+    def test_a_guard_that_fails_denies(self):
+        """Antigravity lets a call through when its hook fails."""
+        self.assertEqual(json.loads(CONFIG.read_text())["hub-guards"]["PreToolUse"][0]["matcher"], "", "every tool is asked about")
+        for role in ("lead", "research"):
+            for more in ({"UML_SETTINGS": "/no/such/file"}, {"UML_SETTINGS": ""}, {"PATH": "/nowhere"}):
+                self.assertEqual(self.call("PreToolUse", role, more, toolCall={"name": "run_command", "args": {"CommandLine": "ls"}})["decision"], "deny", (role, more))
+        self.assertEqual(self.call("PreToolUse", None, {"PATH": "/nowhere"}, toolCall={"name": "run_command", "args": {}}), {}, "the owner's own chat")
 
 
 if __name__ == "__main__":

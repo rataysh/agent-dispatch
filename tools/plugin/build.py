@@ -24,7 +24,7 @@ PARTS = Path(__file__).resolve().parent / "parts"
 SUFFIX = ".in"
 NAME = "agent-dispatch"
 EXTRA = ("retro", "binary")
-CORE = (".claude/hooks/", "stacks/", "tools/agent-hooks/", "tools/agent-term/", "tools/dispatch/", "tools/repo-hygiene/", "tools/stack/",
+CORE = (".agents/", ".claude/hooks/", "stacks/", "tools/agent-hooks/", "tools/agent-term/", "tools/dispatch/", "tools/repo-hygiene/", "tools/stack/",
         "tools/worktree/", "tools/worktree-gc/", "work/_template/")
 FILES = (".gitignore", "LICENSE", "THIRD_PARTY.md")
 SKIP = re.compile(r"(^|/)(test_[^/]*\.py|testdata/.*|testkit\.py|hook_testkit\.py)$|^stacks/README\.md$|^tools/dispatch/chat-settings\.json$")

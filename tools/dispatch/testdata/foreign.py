@@ -47,7 +47,7 @@ def write(root: Path, files: dict) -> None:
 def put_tools(folder: Path) -> None:
     """The code of the workshop, without its tests."""
     skip = shutil.ignore_patterns("test*", "__pycache__")
-    for rel in (".claude/hooks", ".claude/settings.json", "tools/dispatch", "tools/worktree", "tools/worktree-gc", "tools/stack", "tools/agent-hooks",
+    for rel in (".agents", ".claude/hooks", ".claude/settings.json", "tools/dispatch", "tools/worktree", "tools/worktree-gc", "tools/stack", "tools/agent-hooks",
                 "tools/repo-hygiene", "stacks/hook.sh", "stacks/rules.py", "work/_template"):
         src = REPO / rel
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)

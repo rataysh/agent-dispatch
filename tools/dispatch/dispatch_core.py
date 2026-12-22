@@ -350,7 +350,7 @@ MARKS = ("run", "role", "project", "title", "task", "status", "brief", "branch",
 
 def brief_marks(run: dict, task: str) -> dict:
     """Values of the brief template's marks: one set for lead.md and worker.md (case does not matter)."""
-    proj = run["where"] if run.get("repo") else run["cwd"] if run.get("plain") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
+    proj = run["disposable"]["at"] if run.get("disposable") else run["where"] if run.get("repo") else run["cwd"] if run.get("plain") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
     journal = "$UML_STATE/problems/" if run.get("guest") or run.get("plain") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
     return {"run": run["run_id"], "role": run["role"], "project": run["project"], "title": run["title"],
             "task": task.strip(), "status": run["status_file"], "brief": run["brief"], "branch": run["branch"],
@@ -380,7 +380,7 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
     problems = ("- Problems: in the report itself.\n" if run["role"] == "research" else
                 "- Problems: `$UML_STATE/problems/<YYYY-MM-DD>-" + f"{run['role']}-<short>.md`, not in the project itself.\n" if run.get("guest") or run.get("plain") else
                 f"- Problems: `{mount}work/problems/<YYYY-MM-DD>-{run['role']}-<short>.md` in your copy.\n")
-    where = run["cwd"] if run.get("plain") else Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
+    where = run["disposable"]["at"] if run.get("disposable") else run["cwd"] if run.get("plain") else Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
     return (
         f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}\n## Paths\n\n"
         f"- Status (UML_STATUS): `{run['status_file']}` — rewrite it whole: "
@@ -468,16 +468,24 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         except policy.Refused as e:
             raise DispatchError(str(e))
     run_id = new_run_id(paths, project)
+    apart = bool(folder) and plain.reads_a_copy(role, program[0])
     try:
-        before = plain.take(paths.state, run_id, folder, load_runs(paths)) if folder else None
+        before = plain.take(paths.state, run_id, folder, load_runs(paths)) if folder and not apart else None
     except plain.Refused as e:
         raise DispatchError(str(e))
     copy = take_main_copy(sh, paths, project, run_id, base) if in_main else new_copy(sh, paths, "hub" if folder else project, run_id, base, home, program[0])
-    cwd = str(folder) if folder else copy.get("repo_copy") if engine.info(paths.hub) else None
+    try:
+        extra = plain.disposable(folder, {**copy, "project": project}) if apart else None
+    except (plain.Refused, OSError) as e:
+        discard(sh, paths, copy)
+        raise DispatchError(str(e))
+    cwd = extra["at"] if extra else str(folder) if folder else copy.get("repo_copy") if engine.info(paths.hub) else None
+    if program[0] == "antigravity":
+        cwd = None  # its hooks are .agents/hooks.json of the folder it starts in: only the root of our copy has ours
     if bool(home) != ("repo_copy" in copy):
         raise DispatchError(f"copy {copy['worktree']} is of another repository: project {project} has just changed in {repos.FILE} — repeat")
 
-    settings = build_settings(paths, card, [copy["worktree"], str(paths.state)], home, program[0], away=bool(cwd))
+    settings = build_settings(paths, card, [copy["worktree"], str(paths.state)], home, program[0], away=bool(cwd or extra))
     run = {"run_id": run_id, "project": project, "title": title, "role": role, **copy, "terminal": None, "pane": None,
            "started": now_iso(), "state": "starting", "scope_paths": scope_paths, "main_copy": in_main,
            "status_file": str(paths.status / f"{run_id}.md"), "brief": str(paths.briefs / f"{run_id}.md")}
@@ -485,6 +493,8 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         run["cwd"] = cwd
     if before:
         run["plain"] = before
+    if extra:
+        run["disposable"] = extra
     if home:
         run.update(repo=home.record(), where=home.where)
         if home.guest:
@@ -506,6 +516,12 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
     Path(run["brief"]).write_text(build_brief(paths, run, task))
     save_run(paths, run)
     return run, settings
+
+
+def discard(sh: Shell, paths: Paths, copy: dict) -> None:
+    """The workshop's copy made a moment ago for a start that failed: there is no work in it."""
+    sh.git(paths.hub, "worktree", "remove", "--force", copy["worktree"])
+    sh.git(paths.hub, "branch", "-D", copy["branch"])
 
 
 def repo_card(sh: Shell, paths: Paths, home: repos.Home) -> dict:
@@ -554,8 +570,8 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
         folder = None if home else plain.table(paths.hub).get(project)
         if engine.info(paths.hub):
             switch.require_on(paths.state)
-            if agent == "antigravity":
-                raise repos.Broken("agents here are claude or codex: the guards of antigravity work only in a workshop that is a repository")
+            if agent == "antigravity" and role != "research":
+                raise repos.Broken("antigravity here only reads: --role research. To change files — claude or codex")
             if project == "hub":
                 raise repos.Broken("the tool itself is changed in its own repository, not here: name one of the person's projects")
         if folder:
@@ -603,7 +619,7 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
 
     # workers — one at a time: the next start sees this one's scope once the record is on disk
     with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" or folder else contextlib.nullcontext():
-        if folder:
+        if folder and not plain.reads_a_copy(role, agent):
             try:
                 plain.free(sh, paths, folder)
             except plain.Refused as e:
@@ -625,7 +641,31 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     term = res.get("terminal") or {}
     run.update(terminal=term.get("handle"), pane=term.get("paneKey"), state="running")
     save_run(paths, run)
+    if agent == "codex" and run.get("disposable"):
+        open_restricted(sh, run)
     return run
+
+
+RESTRICTED = "› 1. Open restricted"  # Codex's screen for a folder without trust, this answer is chosen
+TOOK = agents.POINTER.split("{}")[0]  # the first message is in the chat: nothing asks any more
+
+
+def open_restricted(sh: Shell, run: dict, wait: float = 25, sleep=time.sleep) -> bool:
+    """Codex asks about an untrusted folder even when the launch says "untrusted". We give only the answer that grants nothing and saves
+    nothing; any other screen is left to the person."""
+    answered = False
+    for _ in range(int(wait)):
+        try:
+            tail = (sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}).get("tail") or []
+            if any(RESTRICTED in line for line in tail):  # again if it stays: a key pressed before Codex reads the keyboard is lost
+                sh.term("terminal", "send", "--terminal", run["terminal"], "--text", "", "--enter")
+                answered = True
+            elif any(TOOK in line for line in tail):  # Codex's empty chat flashes before the question and is no sign
+                return answered
+        except DispatchError:
+            pass  # the terminal is still opening
+        sleep(1)
+    return False
 
 
 # ---------------------------------------------------------------- terminals: what is alive

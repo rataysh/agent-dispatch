@@ -3,17 +3,17 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+        "command": "[ -n \"${UML_ROLE:-}\" ] || { echo \"{}\"; exit 0; }; python3 -B ../tools/agent-hooks/antigravity.py || echo '{\"decision\": \"deny\", \"reason\": \"the guard did not start, so the call is denied: python3 3.10 or newer is needed\"}'",
         "timeout": 15
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content",
+        "matcher": "",
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+            "command": "[ -n \"${UML_ROLE:-}\" ] || { echo \"{}\"; exit 0; }; python3 -B ../tools/agent-hooks/antigravity.py || echo '{\"decision\": \"deny\", \"reason\": \"the guard did not start, so the call is denied: python3 3.10 or newer is needed\"}'",
             "timeout": 60
           }
         ]
@@ -22,7 +22,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+        "command": "[ -n \"${UML_ROLE:-}\" ] || { echo \"{}\"; exit 0; }; python3 -B ../tools/agent-hooks/antigravity.py || echo '{\"decision\": \"deny\", \"reason\": \"the guard did not start, so the call is denied: python3 3.10 or newer is needed\"}'",
         "timeout": 30
       }
     ]

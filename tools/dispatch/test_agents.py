@@ -100,9 +100,19 @@ class TestResearch(Start):
             self.assertIn(run["report"], brief)
             self.assertNotIn("{{", brief)
             self.assertIn("UML_REPORT=", cmd)
-            self.assertNotIn("/repo/.git", cmd)
+            self.assertNotIn("/repo/.git", cmd.split("UML_READS=")[0] + cmd.split(" agy ")[-1])  # it may be read, not written
             with self.assertRaisesRegex(core.DispatchError, "nothing to merge"):
                 core.cmd_merge(self.sh, self.paths, run["run_id"])
+
+    def test_antigravity_stays_in_the_sandbox(self):
+        run, _, argv = self.launch("antigravity", "research")
+        data = json.loads(Path(self.value(argv, "--settings")).read_text())
+        self.assertEqual((data["agentMode"], data["enableTerminalSandbox"], data["toolPermission"]), ("", True, "proceed-in-sandbox"))
+        allow, deny = data["permissions"]["allow"], data["permissions"]["deny"]
+        self.assertEqual({a for a in allow if a.startswith("write_file")}, {f"write_file({run['status_file']})", f"write_file({run['report']})"})
+        self.assertFalse([a for a in allow if a.startswith(("read_url", "command", "unsandboxed"))], "the network would open for commands")
+        self.assertFalse([a for a in allow if str(self.paths.state) + ")" in a or "/reports)" in a])
+        self.assertIn(f"write_file({self.copy})", deny)
 
     def test_scope_is_refused(self):
         with self.assertRaisesRegex(core.DispatchError, "research"):

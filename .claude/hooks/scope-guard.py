@@ -5,7 +5,7 @@ Why: parallel workers were kept apart by prose only. The area is ``UML_SCOPE``
 (paths from the root of the agent's copy ``UML_HUB``, comma separated; set by ``dispatch start --scope``,
 by default the project folder and ``sparse_extra``). Always allowed: ``work/problems/``, ``Recordings/``
 (ignored by git; for a project of another repository — ``work/problems/`` of that repository, UML_REPO), the status file, plans and validation in ``$UML_STATE``, temp folders.
-A researcher (UML_ROLE=research) has no area: only its report and status. No UML_ROLE or no UML_SCOPE → silent.
+A researcher (UML_ROLE=research) has no area: only its report and status (and temp folders). No UML_ROLE or no UML_SCOPE → silent.
 Closed to every agent: runs, consents and settings in ``$UML_STATE``; validation/ is written by a subagent only. Files written by Bash are caught by ``dispatch merge``.
 """
 import os
@@ -50,7 +50,7 @@ def decide(data: dict) -> str | None:
     else:
         rel = str(path)
         state = hooklib.state_dir(env)
-        free = [state / "plans", state / "validation", *([state / "problems"] if env.get("UML_BRANCH") or env.get("UML_PLAIN") else []), tempfile.gettempdir(), "/tmp"]
+        free = [tempfile.gettempdir(), "/tmp"] if research else [state / "plans", state / "validation", *([state / "problems"] if env.get("UML_BRANCH") or env.get("UML_PLAIN") else []), tempfile.gettempdir(), "/tmp"]
         if env.get("UML_STATUS"):
             free.append(env["UML_STATUS"])
         free += [env["UML_REPORT"]] if env.get("UML_REPORT") else []

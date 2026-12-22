@@ -2,6 +2,7 @@
 
 Claude — a settings file with hooks (dispatch_core.build_settings). Codex and Antigravity — without full access and without
 confirmation windows: Codex in its sandbox, Antigravity in auto mode with a sandbox and the hub's guards (.agents/hooks.json).
+A researcher of Antigravity is not in auto mode: that mode itself lets commands it finds harmless out of the sandbox.
 """
 from __future__ import annotations
 
@@ -31,6 +32,8 @@ ACCESS = {
     "codex": "You are in a sandbox: commands have no network, you write only to your copy and the files named here. Do not bypass a refusal of the sandbox: put it in the report.",
     "antigravity": "Commands run in a sandbox: you write to your copy and the files named here; do not ask to run a command outside the sandbox — a window appears and you hang. Do not bypass a guard's refusal: put it in the report.",
 }
+READER = ("You only read: the guards let you write the report and the status and nothing else. Commands run in a sandbox without network, a request to leave it is refused; "
+          "pages — only with your web tools. Subagents, MCP servers and questions in a window are refused too. Do not bypass a refusal: put it in the report.")
 NO_MERGE = " Commit to your branch; the dispatcher merges into `main`: when finished — `state: done`, `shipped: none`, do not call `dispatch merge`."
 
 
@@ -56,7 +59,7 @@ def brief_note(run: dict) -> str:
         rules = f" and `{run['worktree']}/projects/{run['project']}/CLAUDE.md`, if they are there"
     return NOTE.format(agent=agent, rules=rules, hub=f"{run['worktree']}/" if inside else "", root="" if inside else " in the root of the copy",
                        cwd=f"`{inside}`" if inside else "the root of the copy",
-                       access=ACCESS[agent] + ("" if run["role"] == "research" else NO_MERGE))
+                       access=READER if agent == "antigravity" and run["role"] == "research" else ACCESS[agent] + ("" if run["role"] == "research" else NO_MERGE))
 
 
 REPO_NOTE = """
@@ -92,7 +95,18 @@ PLAIN_NOTE = """
 """
 
 
+COPY_NOTE = """
+## The project is an ordinary folder, you read a copy of it
+
+- The project: `{at}`, an exact copy of `{of}` made when you started, its git history included. Read here, not there: the original may be changing.
+- The copy is yours alone and is thrown away after your report. Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, if they are there.
+- Your opinion is independent: do not look for reports, briefs and statuses of other agents.
+"""
+
+
 def repo_note(run: dict) -> str:
+    if run.get("disposable"):
+        return COPY_NOTE.format(**run["disposable"], worktree=run["worktree"], project=run["project"])
     if run.get("plain"):
         return PLAIN_NOTE.format(path=run["cwd"], worktree=run["worktree"], project=run["project"], run=run["run_id"])
     if not run.get("repo"):
@@ -131,18 +145,62 @@ def git_dirs(run: dict) -> list[str]:
     return [str(own), *(str(common / d) for d in ("objects", "refs/heads/wt", "logs/refs/heads/wt"))]
 
 
+def readable(run: dict) -> list[str]:
+    """What a researcher of Antigravity may read: its copy with the git data of the project, its brief, its own files. Not the state folder: other agents' reports are there."""
+    store = git_store(run) if not run.get("disposable") else None
+    return [run["worktree"], run["brief"], *own_files(run), *([str(store[1])] if store else [])]
+
+
+def reader_settings(run: dict) -> dict:
+    """The researcher: commands only in the sandbox, which sees what is named here; the copy is closed to writing for commands and tools."""
+    copy = run["worktree"]
+    git = [str(p / ".git") for p in (Path(copy), *(Path(d) for d in (run.get("repo_copy"), (run.get("disposable") or {}).get("at")) if d))]
+    return {"agentMode": "", "enableTerminalSandbox": True, "toolPermission": "proceed-in-sandbox", "trustedWorkspaces": [copy],
+            # no read_url here: it would open the network for commands; the guard lets the web tools through by name
+            "permissions": {"allow": [*(f"write_file({p})" for p in own_files(run)), *(f"read_file({p})" for p in dict.fromkeys([*readable(run), *git]))],
+                            "deny": [f"write_file({copy})", "command(git push)", "command(sudo)"]}}
+
+
 def antigravity_settings(run: dict) -> dict:
     """Settings for one run (`agy --settings`): the owner's saved settings do not change."""
+    if run["role"] == "research":
+        return reader_settings(run)
     allow = [f"write_file({p})" for p in (*own_files(run), *git_dirs(run))]
     # .git is the only thing auto mode asks about in a window when reading; without it even git log does not work
     store = git_store(run)
     reads = [run["brief"], Path(run["worktree"]) / ".git", *([Path(run["repo_copy"]) / ".git"] if run.get("repo") else []), *([store[1]] if store else [])]
     allow += [*(f"read_file({p})" for p in reads), "read_url(*)"]
-    if run["role"] != "research":
-        allow += ["command(git add)", "command(git commit)"]
+    allow += ["command(git add)", "command(git commit)"]
     return {"agentMode": "auto", "enableTerminalSandbox": True, "trustedWorkspaces": [run["worktree"], *([run["cwd"]] if run.get("cwd") else [])],
             # a ban refuses the agent at once; without it a risky command hangs the agent with a window
             "permissions": {"allow": allow, "deny": ["command(git push)", "command(sudo)"]}}
+
+
+def untrusted_copy(run: dict) -> list[str]:
+    """A folder the person has not answered about would hang Codex with its question. The answer for a copy to read is "no": the settings
+    and hooks of the project under review do not load. For this launch only; the sandbox is named by its own flag."""
+    if not run.get("disposable"):
+        return []
+    return ["-c", f'projects={{{json.dumps(run["disposable"]["at"], ensure_ascii=False)}={{trust_level="untrusted"}}}}']
+
+
+CLOSED = ("reports", "status", "runs", "terms", "plans", "validation", "problems")  # of the state folder, even if not there yet
+# Codex tells the model which folders are closed, and it obeys: it would not write its own report into one of them
+OPEN_FILES = (" The folders of reports and statuses are closed to you because of other agents' files; your own report and status named in the brief "
+              "are open: write them by full path.")
+
+
+def closed_reading(run: dict) -> list[str]:
+    """Codex reads the whole disk by default. The researcher of a copy is independent: its sandbox does not see what other
+    agents wrote (the state folder but for briefs and rules) and the recorded chats of the programs. No --sandbox here: with it Codex ignores the profile."""
+    state, home = Path(run["status_file"]).parent.parent, Path.home()
+    codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+    others = sorted({*CLOSED, *(p.name for p in state.iterdir() if p.is_dir())} - {"briefs", "core"})
+    rules = {**{str(p): "deny" for p in (*(state / n for n in others), codex / "sessions", claude / "projects", home / ".gemini/antigravity-cli/brain")},
+             **{p: "write" for p in own_files(run)}}
+    table = ", ".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(how)}" for p, how in rules.items())
+    return ["-c", 'default_permissions="reader"', "-c", f'permissions.reader={{extends=":workspace", filesystem={{{table}}}}}']
 
 
 def argv(run: dict, settings: Path) -> list[str]:
@@ -153,13 +211,15 @@ def argv(run: dict, settings: Path) -> list[str]:
         # no --permission-mode bypassPermissions and no --add-dir: both show a confirmation screen, the agent hangs
         return ["claude", "--settings", str(settings), "--model", model, "--effort", effort, pointer]
     if agent == "codex":
+        if run.get("disposable"):
+            pointer += OPEN_FILES
         roots = json.dumps([*own_files(run), *git_dirs(run)], ensure_ascii=False)
+        box = closed_reading(run) if run.get("disposable") else ["--sandbox", "workspace-write", "-c", f"sandbox_workspace_write.writable_roots={roots}"]
         # --no-daemon: Codex's shared server does not see this run's UML_*; -a never: a refusal instead of a window
         return ["codex", "--no-daemon", "--model", model, "-c", f'model_reasoning_effort="{effort}"',
-                "--sandbox", "workspace-write", "--ask-for-approval", "never",
+                *box, "--ask-for-approval", "never",
                 "--no-alt-screen",  # agent-term keeps past lines only of the plain view
-                "-c", f"sandbox_workspace_write.writable_roots={roots}",
-                *(["--search"] if run["role"] == "research" else []), pointer]
+                *untrusted_copy(run), *(["--search"] if run["role"] == "research" else []), pointer]
     own = settings.parent / f"{run['run_id']}-antigravity.json"
     own.write_text(json.dumps(antigravity_settings(run), ensure_ascii=False, indent=2) + "\n")
     # --no-server: Antigravity's shared server does not see UML_*, and the hub's guards would be silent
@@ -185,6 +245,8 @@ def command(run: dict, settings: Path) -> str:
     cd = f"cd {shlex.quote(run['cwd'])} && " if run.get("cwd") else ""
     if run.get("agent", "claude") != "claude":
         env["UML_SETTINGS"] = str(settings)  # the list of guards for the Antigravity adapter
+        if run["agent"] == "antigravity" and run["role"] == "research":
+            env["UML_READS"] = os.pathsep.join(readable(run))
     elif cd:
         pass
     elif run["project"] != "hub" and not run.get("repo"):

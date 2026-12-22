@@ -5,6 +5,7 @@
 One agent at a time works right in the folder. A snapshot is taken before it starts (`<state>/snapshots/<run>/before`);
 `dispatch undo <run>` shows what has changed since and with --apply brings the folder back, keeping what it takes away.
 The card, rules and backlog lie in projects/<name>/ of the workshop; nothing of ours is added to the folder.
+A researcher of Codex or Antigravity does not work there: it reads a disposable copy of the folder, so several may read at once, also while a lead works.
 """
 from __future__ import annotations
 
@@ -154,13 +155,25 @@ def folder_of(run: dict) -> Path | None:
     return Path(run["plain"]["path"]) if run.get("plain") else None
 
 
+def reads_a_copy(role: str, agent: str) -> bool:
+    """Claude asks the person to trust every new folder, a copy too: its researcher stays in the folder itself."""
+    return role == "research" and agent != "claude"
+
+
+def disposable(source: Path, run: dict) -> dict:
+    """The researcher's own copy of the folder, inside its copy of the workshop; cleanup removes it without looking for work in it."""
+    at = Path(run["worktree"]) / repos.MOUNT / run["project"]
+    clone(source, at)
+    return {"of": str(source), "at": str(at)}
+
+
 def prepare(path: Path, role: str, scope: str | None, base: str, paths, agent: str) -> Path:
     """Everything that can be said before anything is made."""
     path = real(path)
     if role == "worker" or scope or base != "main":
         raise Refused("a project without git takes one agent at a time over the whole folder: --role lead or research, without --scope and --base")
     require_fit(path, paths.state, workshop.main_copy(paths.hub), workshop.copies_dir(hub=paths.hub))
-    if why := trust.missing(path, agent):
+    if not reads_a_copy(role, agent) and (why := trust.missing(path, agent)):
         raise Refused(f"folder {path} {why}")
     return path
 
@@ -205,19 +218,27 @@ def accept(sh, paths, run: dict, no_checks: bool, approved: str | None) -> str:
     return f"in the folder {folder_of(run)}; {note}"
 
 
+def clone(path: Path, to: Path) -> None:
+    """An exact copy, compared file by file; nothing is left of one that failed."""
+    if weigh(path) + SPARE > shutil.disk_usage(next(p for p in to.parents if p.is_dir())).free:
+        raise Refused(f"not enough disk for a snapshot of {path}")
+    copy(path, to)
+    if found := changes(to, path):
+        shutil.rmtree(to, ignore_errors=True)
+        raise Refused(f"{path} was changing during the snapshot ({', '.join(list(found)[:3])}): try again")
+
+
 def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
     """The snapshot before the work; older ones of the same folder are pushed out."""
-    room = shutil.disk_usage(state).free
-    if weigh(path) + SPARE > room:
-        raise Refused(f"not enough disk for a snapshot of {path}")
     before = state / "snapshots" / run_id / "before"
     for lost in (state / "snapshots").glob("*"):  # a start that failed after its snapshot left no run
         if not (state / "runs" / f"{lost.name}.json").exists():
             shutil.rmtree(lost, ignore_errors=True)
-    copy(path, before)
-    if found := changes(before, path):
+    try:
+        clone(path, before)
+    except Refused:
         shutil.rmtree(before.parent, ignore_errors=True)
-        raise Refused(f"{path} was changing during the snapshot ({', '.join(list(found)[:3])}): try again")
+        raise
     mine = [r for r in runs if folder_of(r) and real(folder_of(r)) == real(path) and Path(r["plain"]["snapshot"]).is_dir()]
     for old in mine[:max(0, len(mine) - KEEP + 1)]:
         shutil.rmtree(Path(old["plain"]["snapshot"]).parent, ignore_errors=True)
@@ -245,6 +266,8 @@ def undo(run: dict, apply: bool, later: list[dict]) -> list[str]:
 def cmd_undo(sh, paths, run_id: str, apply: bool) -> list[str]:
     import dispatch_core as core
     run, runs = core.load_run(paths, run_id), core.load_runs(paths)
+    if run.get("disposable"):
+        raise core.DispatchError(f"{run_id} only read a copy of {run['disposable']['of']}: there is nothing to undo")
     path = folder_of(run)
     later = [r for r in runs if path and folder_of(r) and nested(real(folder_of(r)), real(path)) and (r.get("started") or "") > (run.get("started") or "")]
     try:
