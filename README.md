@@ -153,7 +153,7 @@ What stays: Claude Code's own records (`~/.claude.json` — trust, `~/.claude/pr
 ## Not tested
 
 - The desktop app as the place of the dispatcher chat: whether it wakes up by itself when an agent finishes. The terminal does.
-- A live Codex chat as the dispatcher: the commands and the waiting were tested, the chat itself was not.
+- A Codex chat as the dispatcher with approved hooks: a live chat without them took a task, a question, an answer and a merge (Codex 0.179.0, one run).
 - Live agents on Linux: Claude Code, Codex and Antigravity in the terminal holder, and whether they outlive your logout from the system. Other distributions than Ubuntu 24.04, WSL.
 - Python 3.10 and 3.11; a company GitHub with SSO or a server other than GitHub.
 - The trust question and the login of Claude Code: only a person can pass them, so the automatic check of this guide stops there.
