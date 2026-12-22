@@ -1,0 +1,6 @@
+{
+  "name": "agent-dispatch",
+  "copies": "~/agent-copies/agent-dispatch",
+  "terminals": "own",
+  "places": []
+}

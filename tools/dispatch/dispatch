@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, watch, recover, backlog. See README.md."""
+import argparse
+import os
+import sys
+import tarfile
+from pathlib import Path
+
+if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
+    sys.exit(f"dispatch: Python 3.12 is needed (or a fresh release of 3.10, 3.11), this is {sys.version.split()[0]} ({sys.executable})")
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import backlog  # noqa: E402
+import cleanup  # noqa: E402
+import wishes  # noqa: E402
+import dispatch_core as core  # noqa: E402
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="dispatch", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("start", help="start an agent in its own terminal: a lead, a worker or a researcher, on any model")
+    s.add_argument("--project", required=True)
+    s.add_argument("--title", required=True)
+    s.add_argument("--task-file", required=True)
+    s.add_argument("--role", default="lead", choices=core.agents.ROLES,
+                   help="research reads and writes only its own report, no commit and no merge")
+    s.add_argument("--agent", default="claude", choices=list(core.agents.DEFAULTS), help="the program: claude by default")
+    s.add_argument("--model", help="the model; by default " + ", ".join(f"{a} — {m}" for a, (m, _) in core.agents.DEFAULTS.items()))
+    s.add_argument("--effort", choices=core.agents.EFFORTS)
+    s.add_argument("--base", default="main")
+    s.add_argument("--scope", help="where the run may write: paths from the hub root, separated by commas (scope-guard hook, merge)")
+    s.add_argument("--done", help="the criterion of done ({{done}} of the template); a worker must have --scope and --done")
+    s.add_argument("--outside", metavar="WHY", help="a scope wider than the project's card — only the dispatcher")
+    s.add_argument("--show-first", metavar="WORDS", help="the owner said \"show me first\": do not merge until their \"go\"")
+    s.add_argument("--request", type=int, metavar="N", help="number of the owner's request this run does")
+    s = sub.add_parser("request", help="the owner's requests without an outcome: words record, a number with an outcome closes, nothing lists")
+    s.add_argument("text", nargs="*", help="the owner's words; with an outcome — the request number")
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--started", metavar="RUN", help="this run does it")
+    for flag, word in (("backlog", "put in the backlog"), ("refused", "the owner gave it up"), ("done", "it is done")):
+        how.add_argument(f"--{flag}", action="store_true", help=word)
+    s = sub.add_parser("show-first", help="the same for a run already going: the owner's words \"show me first\"")
+    s.add_argument("run")
+    s.add_argument("text", nargs="+", help="the owner's words")
+    s = sub.add_parser("status", help="a line for every run")
+    s.add_argument("--all", action="store_true", help="finished ones too")
+    sub.add_parser("inbox", help="the block \"Waiting for you\"")
+    s = sub.add_parser("answer", help="the owner's answer to a question by its number")
+    s.add_argument("n", type=int)
+    s.add_argument("text", nargs="+")
+    s = sub.add_parser("approve", help="the owner's consent in their words, without a question number")
+    s.add_argument("run")
+    s.add_argument("kind", choices=core.policy.KINDS)
+    s.add_argument("text", nargs="+", help="the owner's words")
+    s.add_argument("--to", metavar="WHERE", help="the exact publishing place if the words leave it unclear; a refusal lists them")
+    s = sub.add_parser("reject", help="the owner rejected the work: the run is finished, there will be no merge")
+    s.add_argument("run")
+    s.add_argument("text", nargs="+", help="the owner's words — the reason")
+    s = sub.add_parser("send", help="write to an agent's terminal")
+    s.add_argument("run")
+    s.add_argument("text", nargs="+")
+    s = sub.add_parser("attach", help="a person's window into an agent's terminal at our own host; Ctrl-] detaches")
+    s.add_argument("run")
+    s = sub.add_parser("stop", help="close a task: the terminal and, if safe, the copy")
+    s.add_argument("run")
+    s = sub.add_parser("clean", help="copies and terminals of closed tasks: a list; --apply removes them (the watcher does it too)")
+    s.add_argument("runs", nargs="*", help="only these runs, without the hour of silence")
+    s.add_argument("--apply", action="store_true")
+    s = sub.add_parser("merge", help="merge a run's branch into main (a queue)")
+    s.add_argument("run", nargs="?", default=os.environ.get("UML_RUN"),
+                   help="the run; by default its own ($UML_RUN) — so a lead calls it from its copy")
+    s.add_argument("--no-checks", action="store_true", help="without checks from PROJECT.md (only on the owner's word)")
+    s.add_argument("--approved", metavar="WORDS", help="the owner's \"go\" in their words, if they asked to see it first")
+    s.add_argument("--outside", metavar="WHY", help="merge what the gates stopped too: files outside the scope, a look-alike of a secret, a new check command (the reason has the word checks)")
+    s = sub.add_parser("watch", help="the watcher for the Stop hook with asyncRewake")
+    s.add_argument("--timeout", type=float, default=3300, help="the hook's timeout, s")
+    s.add_argument("--interval", type=float, default=20)
+    s.add_argument("--hook-stdin", action="store_true",
+                   help="take the chat's session_id from the Stop hook's JSON on stdin and compare it with dispatcher.json")
+    sub.add_parser("recover", help="compare the runs with the live terminals")
+    s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
+    s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
+    a = ap.parse_args(argv)
+
+    sh, paths = core.Shell(), core.Paths()
+    try:
+        core.require_dispatcher(a.cmd, vars(a), paths)
+        if a.cmd == "start":
+            if a.request is not None:
+                wishes.require(wishes.load(paths), a.request)
+            r = core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
+                               a.outside, agent=a.agent, model=a.model, effort=a.effort, show_first=a.show_first)
+            print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}")
+            if a.request is not None:
+                print(wishes.close(paths, a.request, "started", r["run_id"]))
+        elif a.cmd == "request":
+            print(wishes.command(paths, " ".join(a.text), a.started, next((o for o in ("backlog", "refused", "done") if getattr(a, o)), None)))
+        elif a.cmd == "status":
+            print("\n".join(core.cmd_status(sh, paths, a.all)))
+        elif a.cmd == "inbox":
+            print("\n".join(core.cmd_inbox(paths)))
+        elif a.cmd == "answer":
+            it = core.cmd_answer(sh, paths, a.n, " ".join(a.text))
+            if it.get("delivered", True):
+                print(f"the answer to {it['n']} is passed to {it['run']}, the number is closed")
+            else:
+                print(f"the answer to {it['n']} is recorded, the number is closed; {it['run']} is finished — no terminal, not delivered")
+            if it.get("no_consent"):
+                print(it["no_consent"])
+        elif a.cmd == "approve":
+            places = core.cmd_approve(paths, a.run, a.kind, " ".join(a.text), a.to)
+            print(f"consent recorded: {a.run} · {a.kind}" + (f" → {', '.join(places)}" if places else ""))
+        elif a.cmd == "show-first":
+            core.cmd_show_first(paths, a.run, " ".join(a.text))
+            print(f"recorded: {a.run} is not merged until the owner has seen it")
+        elif a.cmd == "reject":
+            closed = core.cmd_reject(paths, a.run, " ".join(a.text))
+            print(f"rejected: {a.run}" + (f"; questions closed: {', '.join(map(str, closed))}" if closed else "")
+                  + f". The branch and the terminal stay; `dispatch stop {a.run}` closes the terminal")
+        elif a.cmd == "send":
+            core.cmd_send(sh, paths, a.run, " ".join(a.text))
+            print(f"sent to {a.run}")
+        elif a.cmd == "attach":
+            argv, env = core.attach_command(sh, paths, a.run)
+            os.execve(argv[0], argv, {**os.environ, **env})
+        elif a.cmd == "stop":
+            note = core.cmd_stop(sh, paths, a.run)
+            print(f"stopped {a.run}" + (f" ({note})" if note else ""))
+        elif a.cmd == "clean":
+            snap = core.orca_snapshot(sh)
+            if not a.apply:
+                print("\n".join(cleanup.preview(paths, snap, a.runs)))
+                return 0
+            done = cleanup.sweep(sh, paths, snap, a.runs or None, budget=float("inf"))
+            print("\n".join(f"{rid}: {'stays — ' + why if why else 'removed'}" for rid, why in done.items()) or "Nothing to remove.")
+        elif a.cmd == "merge":
+            if not a.run:
+                raise core.DispatchError("name the run: dispatch merge <run> (or set UML_RUN)")
+            done = core.cmd_merge(sh, paths, a.run, a.no_checks, approved=a.approved, outside=a.outside)
+            print(f"sent: {done}" if done.startswith("branch ") else f"merged into main: {done}")
+        elif a.cmd == "watch":
+            session = core.read_hook_session() if a.hook_stdin else None
+            if a.hook_stdin and not core.read_dispatcher(paths):
+                return 0  # no dispatcher: the chat in this folder is a plain one
+            return core.cmd_watch(sh, paths, a.timeout, a.interval, session=session)
+        elif a.cmd == "recover":
+            print("\n".join(core.cmd_recover(sh, paths)))
+        elif a.cmd == "backlog":
+            try:
+                print("\n".join(backlog.summary(sh, core.HUB, a.project)))
+            except LookupError as e:
+                raise core.DispatchError(str(e))
+    except (core.DispatchError, core.places.Damaged, core.workshop.Broken, core.repos.Broken) as e:
+        print(f"dispatch {a.cmd}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

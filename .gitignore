@@ -1,0 +1,21 @@
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Secrets and signing
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+
+# Caches and build outputs that one command makes again
+node_modules/
+.wrangler/
+__pycache__/
+*.pyc
+.venv/
+
+# Raw evidence: screenshots, videos, logs (text reports go to git)
+Recordings/

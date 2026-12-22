@@ -1,0 +1,32 @@
+{
+  "places": {
+    "site": {
+      "title": "demo site", "phrase": "to the site", "words": "(?:demo\\s+)?(?:web)?site|demo\\.example",
+      "where": "^in\\s",
+      "card": true, "object": true, "do_after": true,
+      "also": {"kind": "web", "words": "(?:in\\s+)?prod(?:uction)?(?!\\s+(?:build|bundle|version))", "say": "site"},
+      "commands": [
+        {"npm": "site", "unless": ["--dry-run"]},
+        {"script": "deploy.mjs", "folder": "demo-site", "unless": ["--dry-run", "--check"]}
+      ]
+    },
+    "shelf": {
+      "title": "demo shelf", "phrase": "to the shelf", "words": "(?:video\\s+)?shelf(?:\\.example)?", "object": true, "thing": true,
+      "commands": [{"script": "deploy_shelf.py", "unless": ["--dry-run", "--help", "-h"]}]
+    },
+    "feed-draft": {
+      "title": "draft to the feed", "phrase": "to the feed as a draft",
+      "words": "(?:(?<=send )|(?<=send a )|(?<=send the ))drafts?|feed|inbox|as\\s+(?:a\\s+)?drafts?",
+      "sure": "(?:as\\s+(?:a\\s+)?)?drafts?", "card": true,
+      "commands": [{"script": "outbox.py", "word": "draft", "unless": ["--help", "-h"]}]
+    }
+  },
+  "never": [
+    {"tool": "shipctl", "reads": ["whoami", "r2 object get"], "why": "the demo site goes out only by `npm run site`, the shelf only by `deploy_shelf.py`"},
+    {
+      "request": "clips/send/(?:\\w+/)*init\\b", "host": "feed", "table": "feed_sends",
+      "code": "\\bfeed\\b[\\s\\S]*(?:\\b(?:send|_call)\\s*\\(|\\bLIMIT\\s*=[^=])",
+      "why": "only `outbox.py draft` sends a draft: it keeps the limit of 5"
+    }
+  ]
+}

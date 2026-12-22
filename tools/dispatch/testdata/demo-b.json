@@ -1,0 +1,75 @@
+{
+  "places": {
+    "store-listing": {
+      "title": "store page",
+      "phrase": "to Demo Store",
+      "words": "(?:demo\\s+)?store\\s+(?:page|listing|description)|(?:page|listing|description)\\s+(?:of\\s+the\\s+game\\s+)?(?:in|on)\\s+(?:the\\s+)?(?:demo\\s+)?store|listing",
+      "where": "^in\\s",
+      "object": true,
+      "commands": [
+        {
+          "script": "store_listing.py",
+          "unless": [
+            "--verify",
+            "--help",
+            "-h"
+          ]
+        }
+      ]
+    },
+    "store-internal": {
+      "title": "internal testing",
+      "phrase": "to Demo Store",
+      "words": "(?:in\\s+)?internal(?:\\s+(?:test\\w*|track|beta)|(?=\\s*(?:$|[,.;!?)])))",
+      "where": "^in\\s",
+      "object": true,
+      "commands": [
+        {
+          "script": "release.py",
+          "needs": "--to-store"
+        }
+      ]
+    },
+    "store-alpha": {
+      "title": "closed test",
+      "phrase": "to Demo Store",
+      "words": "(?:in\\s+)?(?:closed(?:\\s+(?:test\\w*|track|beta)|(?=\\s*(?:$|[,.;!?)])))|alpha(?:\\s+test\\w*)?)",
+      "where": "^in\\s",
+      "object": true
+    },
+    "store-beta": {
+      "title": "open test",
+      "phrase": "to Demo Store",
+      "words": "(?:in\\s+)?(?:open(?:\\s+(?:test\\w*|track|beta)|(?=\\s*(?:$|[,.;!?)])))|beta(?:\\s+test\\w*)?)",
+      "where": "^in\\s",
+      "object": true
+    },
+    "store-production": {
+      "title": "production",
+      "phrase": "to Demo Store",
+      "words": "(?:in\\s+)?prod(?:uction)?(?!\\s+(?:build|bundle|version))",
+      "where": "^in\\s",
+      "object": true
+    }
+  },
+  "families": {
+    "store": {
+      "title": "Demo Store",
+      "phrase": "to Demo Store, track",
+      "words": "(?:demo\\s+)?store",
+      "within": "(?:demo\\s+)?store",
+      "commands": [
+        {
+          "script": "store_upload.py",
+          "option": "--track",
+          "default": "internal",
+          "unless": [
+            "--check",
+            "--help",
+            "-h"
+          ]
+        }
+      ]
+    }
+  }
+}

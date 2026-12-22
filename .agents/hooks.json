@@ -1,0 +1,30 @@
+{
+  "hub-guards": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+        "timeout": 15
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|write_to_file|create_file|edit_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -B ../tools/agent-hooks/antigravity.py",
+        "timeout": 30
+      }
+    ]
+  }
+}

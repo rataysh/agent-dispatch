@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "  Logged in to github.com account fake-user (keyring)" >&2

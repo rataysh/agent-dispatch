@@ -1,0 +1,4 @@
+{
+  "chat": {"autoCompactWindow": 300000},
+  "agents": {"autoCompactWindow": 300000}
+}

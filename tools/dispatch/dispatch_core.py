@@ -1,0 +1,1507 @@
+"""The hub's dispatch core: starting leads in terminals, statuses, "Waiting for you", the merge queue, the watcher.
+
+The agreements are in CONTRACT.md next to this file. Every call to orca and git goes through Shell.run; tests replace it.
+"""
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HUB = Path(__file__).resolve().parents[2]
+DEFAULT_ORCA = "/Applications/Orca.app/Contents/Resources/bin/orca"
+ALERT_STATES = ("done", "waiting", "blocked")
+ORCA_SEES_COPY_SEC, ORCA_RETRY_SEC = 30.0, 1.0  # limit and pause while Orca learns about a new copy
+ASK_HOLD_SEC = {"active": 120, None: 600}  # how long a question waits for the end of the turn: the lead goes on / the turn is ending
+RUN_LOCK_WAIT = 330.0  # longer than the longest push in merge
+UNSEEN_SEC = 180  # the terminal is there, but Orca sees no agent in it: account login, a window at start, the program closed
+SILENT_MIN = 12  # minutes of silence of a working agent before an event; UML_SILENT_MIN overrides
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import agents  # noqa: E402
+import gates  # noqa: E402
+import launch  # noqa: E402
+import main_copy  # noqa: E402
+import onto_main  # noqa: E402
+import own_settings  # noqa: E402
+import places  # noqa: E402
+import policy  # noqa: E402
+import repos  # noqa: E402
+import speech  # noqa: E402
+import targets  # noqa: E402
+import terminals  # noqa: E402
+import workshop  # noqa: E402
+from cards import (ACTIVE_RUN_STATES, FINISHED_RUN_STATES, as_list, card_problems, default_scope, in_scope,  # noqa: E402,F401
+                is_none, parse_card, parse_status, publish_channels, read_card, run_open, split_scope)
+
+FALLBACK_BRIEF = {
+    "lead": (
+        "# Brief of a project lead\n\n"
+        "You are a project lead. Read the rules of your project and decide yourself; do not ask the owner.\n"
+        "A question the rules do not settle (money, irreversible, a risky merge, the rules contradict the task) "
+        "goes as one line into `needs_owner` of your status (decision · options · recommendation); go on with the rest.\n"
+        "Rewrite the whole status (file UML_STATUS) at the end of every turn: updated, state, needs_owner, shipped, running, next.\n"
+        "Record a problem (≥ 10 min, rework, a false assumption) in work/problems/.\n"
+    ),
+    "worker": (
+        "# Brief of a worker\n\n"
+        "Do the one task below; ask no questions: decide yourself and list your assumptions.\n"
+        "Rewrite the whole status (file UML_STATUS): updated, state, needs_owner, shipped, running, next.\n"
+        "At the end — the proof (command and output). Record a problem in work/problems/.\n"
+    ),
+    "research": (
+        "# Brief of a researcher\n\n"
+        "Read the repository and the sources, write one report: {{report}}. Do not change repository files, do not commit.\n"
+        "Rewrite the whole status (file UML_STATUS): updated, state, needs_owner, shipped, nothing_to_ship: report, running, next.\n"
+    ),
+}
+
+
+class DispatchError(Exception):
+    """A clear error for the owner or the dispatcher: printed without a traceback, exit code 1. code — Orca's error code."""
+
+    def __init__(self, text: str, code: str | None = None):
+        super().__init__(text)
+        self.code = code
+
+
+class Busy(DispatchError):
+    """The lock is held: try again later."""
+
+
+# ---------------------------------------------------------------- environment
+
+
+class Shell:
+    """The only place that calls outside programs (orca, git, checks, scripts of other agents)."""
+
+    def __init__(self, orca_bin: str | None = None):
+        self.orca_bin = orca_bin or os.environ.get("ORCA_BIN") or DEFAULT_ORCA
+        self.terms: Path | None = None  # folder of our own terminals; None — next to the workshop's state
+
+    def run(self, argv: list[str], cwd: str | Path | None = None, timeout: float = 120,
+            env: dict | None = None) -> tuple[int, str, str]:
+        try:
+            p = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                               env={**os.environ, **env} if env else None)
+        except FileNotFoundError as e:
+            return 127, "", str(e)
+        except subprocess.TimeoutExpired:
+            return 124, "", f"timeout {timeout} s: {' '.join(argv[:3])}"
+        return p.returncode, p.stdout, p.stderr
+
+    def git(self, cwd, *args, timeout: float = 300) -> tuple[int, str, str]:
+        return self.run(["git", *args], cwd=cwd, timeout=timeout)
+
+    def own_dir(self) -> Path:
+        return self.terms or terminals.folder()
+
+    def orca(self, *args, timeout: float = 60, own: bool = False) -> dict:
+        """A command to the terminals; own — to our own host (terminals.py): it has the same commands and answers."""
+        name, program, env = "orca", self.orca_bin, None
+        if own:
+            name, program, env = "agent-term", terminals.binary(), {"AGENT_TERM_DIR": str(self.own_dir())}
+            if not program:
+                raise DispatchError(terminals.missing())
+        code, out, err = self.run([program, *args, "--json"], timeout=timeout, env=env)
+        try:
+            data = json.loads(out) if out.strip() else None
+        except ValueError:
+            data = None
+        if code != 0 or not isinstance(data, dict) or data.get("ok") is False:
+            why = (data or {}).get("error") if isinstance(data, dict) else None
+            raise DispatchError(f"{name} {' '.join(args[:2])}: {clip(json.dumps(why, ensure_ascii=False) if why else (err or out), 300)}",
+                                code=why.get("code") if isinstance(why, dict) else None)
+        return data.get("result") or {}
+
+
+class Paths:
+    def __init__(self, state: Path | None = None, hub: Path | None = None):
+        self.state = Path(state).expanduser() if state else workshop.state_dir(hub=hub)
+        self.hub = Path(hub or HUB)
+        self.runs, self.status, self.briefs, self.settings = (self.state / n for n in ("runs", "status", "briefs", "settings"))
+        self.asks = self.state / "asks.json"
+        self.watch_seen = self.state / "watch-seen.json"
+        self.sent = self.state / "sent"
+        self.dispatcher = self.state / "dispatcher.json"
+        self.watcher = self.state / "watcher.json"
+
+    def ensure(self) -> None:
+        workshop.private(self.state)
+        for d in (self.runs, self.status, self.briefs, self.settings):
+            d.mkdir(parents=True, exist_ok=True)
+
+
+def clip(s, n: int) -> str:
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def now_iso() -> str:
+    return dt.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def write_json(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def read_json(path: Path, default):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return default
+
+
+@contextlib.contextmanager
+def file_lock(path: Path, wait: float | None = None):
+    """A lock on a file. wait=None — wait as long as needed; 0 — do not wait (DispatchError if held)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    f = open(path, "a+")
+    try:
+        deadline = None if wait is None else time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise Busy(f"the lock is held: {path.name}")
+                time.sleep(0.5)
+        yield f
+    finally:
+        f.close()
+
+
+CONSENT = ("answer", "approve", "reject", "show-first", "request")
+
+
+def require_dispatcher(cmd: str, args: dict, paths: Paths | None = None) -> None:
+    """Consent and skipping checks are not for the agent itself: it would give itself a "go". Any variable of its run gives it away, not
+    only UML_ROLE. From a Claude chat only the one the owner named dispatcher records consent; from a person's terminal — the person."""
+    flags = [f for f in ("no_checks", "approved", "outside") if args.get(f)]
+    special = cmd in CONSENT or (cmd in ("merge", "start") and flags)
+    if not any(os.environ.get(k) for k in ("UML_ROLE", "UML_RUN", "UML_STATUS", "UML_BRIEF")):
+        chat, named = os.environ.get("CLAUDE_CODE_SESSION_ID"), (read_dispatcher(paths) or {}).get("session_id") if paths else None
+        if special and paths and chat and chat != named:
+            raise DispatchError(f"{cmd}: only the dispatcher's chat records consents and skipped checks, and this chat is not it — "
+                                "the owner tells it \"you are the dispatcher\"")
+        return
+    if flags == ["outside"]:
+        raise DispatchError(f"{cmd} --outside: the dispatcher decides, with a reason; the owner's word is not needed — "
+                            "write in needs_owner which files are outside the scope and why")
+    if special:
+        what = cmd + "".join(f" --{f.replace('_', '-')}" for f in flags)
+        raise DispatchError(f"{what}: the dispatcher does this on the owner's word; put the question in needs_owner")
+
+
+# ---------------------------------------------------------------- cards and statuses
+
+
+def card_file(root: Path, project: str) -> Path:
+    return root / "PROJECT.md" if project == "hub" else root / "projects" / project / "PROJECT.md"
+
+
+def load_card(root: Path, project: str) -> dict:
+    p = card_file(root, project)
+    return parse_card(p.read_text()) if p.is_file() else {}
+
+
+def project_dir(root: Path, project: str) -> Path:
+    return root if project == "hub" else root / "projects" / project
+
+
+def read_status(paths: Paths, run_id: str) -> dict:
+    p = paths.status / f"{run_id}.md"
+    return parse_status(p.read_text()) if p.is_file() else {}
+
+
+# ---------------------------------------------------------------- runs
+
+
+def load_runs(paths: Paths) -> list[dict]:
+    runs = [read_json(p, None) for p in sorted(paths.runs.glob("*.json"))]
+    runs = [r for r in runs if isinstance(r, dict) and r.get("run_id")]
+    return sorted(runs, key=lambda r: (r.get("started") or "", len(r["run_id"]), r["run_id"]))
+
+
+def run_name(run_id: str) -> str:
+    """A run name is not a path: names of state files are made from it."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", str(run_id)):
+        raise DispatchError(f"run name {str(run_id)[:60]!r}: only Latin letters, digits, \".\", \"_\", \"-\"")
+    return run_id
+
+
+def load_run(paths: Paths, run_id: str) -> dict:
+    run_name(run_id)
+    r = read_json(paths.runs / f"{run_id}.json", None)
+    if not isinstance(r, dict):
+        known = ", ".join(x["run_id"] for x in load_runs(paths)) or "none"
+        raise DispatchError(f"no run {run_id}; known: {known}")
+    return r
+
+
+def save_run(paths: Paths, run: dict) -> None:
+    write_json(paths.runs / f"{run['run_id']}.json", run)
+
+
+@contextlib.contextmanager
+def edit_run(paths: Paths, run_id: str):
+    """Read, change and write a run under its lock: a consent and a merge do not overwrite each other."""
+    with file_lock(paths.state / "locks" / f"{run_name(run_id)}.lock", wait=RUN_LOCK_WAIT):
+        run = load_run(paths, run_id)
+        yield run
+        save_run(paths, run)
+
+
+def slug(s: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:24] or "run"
+
+
+def new_run_id(paths: Paths, project: str, now: dt.datetime | None = None) -> str:
+    base = f"{slug(project)}-{(now or dt.datetime.now()):%m%d-%H%M%S}"
+    rid, n = base, 2
+    while (paths.runs / f"{rid}.json").exists():
+        rid, n = f"{base}-{n}", n + 1
+    return rid
+
+
+def from_root(settings: dict) -> dict:
+    """Stack hooks are written for a session in projects/<project>; a project from another repository works from the root of the copy."""
+    return json.loads(json.dumps(settings).replace("$CLAUDE_PROJECT_DIR/../../stacks/", "$CLAUDE_PROJECT_DIR/stacks/"))
+
+
+def add_settings(paths: Paths, data: dict, card: dict, home: repos.Home | None = None) -> None:
+    """Shared settings plus those of the workshop (hub-settings.json) and the stack (kind in PROJECT.md). The stack's command is also in
+    the project's .claude/settings.json: Claude Code runs equal commands once."""
+    kind = str(card.get("kind") or "")
+    stack = paths.hub / "stacks" / (kind if re.fullmatch(r"\w[\w-]*", kind) else "-") / "settings.json"  # not a path: a card plants no settings
+    try:
+        own_settings.add(data, own_settings.own(paths.hub, "agents"), own_settings.FILE)
+        if stack.is_file():
+            mine = {k: v for k, v in own_settings.load(stack).items() if k in ("hooks", "permissions")}
+            own_settings.add(data, from_root(mine) if home else mine, str(stack))
+    except own_settings.Broken as e:
+        raise DispatchError(f"cannot build the agent's settings: {e}")
+
+
+# Where work code could leave to besides its own origin: claude.ai pages and cloud sessions.
+GUEST_DENY = ("Artifact", "mcp__claude-artifacts", "mcp__claude_ai_Claude_Docs", "mcp__claude_ai_Google_Drive", "RemoteTrigger")
+
+
+def guest_settings(data: dict, home: repos.Home) -> None:
+    """A guest: the code is not published, the co-author line is as that repository decided (nothing else of its settings is taken)."""
+    perms = data.setdefault("permissions", {})
+    perms["deny"] = list(dict.fromkeys([*(perms.get("deny") or []), *GUEST_DENY]))
+    try:
+        theirs = json.loads(repos.show(home, ".claude/settings.json") or "{}")
+    except ValueError:
+        return
+    if isinstance(theirs, dict):
+        data.update({k: theirs[k] for k, kind in (("attribution", dict), ("includeCoAuthoredBy", bool)) if isinstance(theirs.get(k), kind)})
+
+
+def build_settings(paths: Paths, card: dict, dirs: list[str] | None = None, home: repos.Home | None = None,
+                   agent: str = "claude") -> Path:
+    """agent-settings.json + hub-settings.json + stack settings + skillOverrides from skills_off + the agent's folders (permissions.additionalDirectories).
+
+    Folders go in the settings, not in --add-dir: the flag shows a trust screen for a new folder, and the agent hangs.
+    """
+    src = paths.hub / "tools" / "dispatch" / "agent-settings.json"
+    if not src.is_file():
+        raise DispatchError(f"no {src.relative_to(paths.hub)} (the agents' shared hooks)")
+    try:
+        data = json.loads(src.read_text())
+    except ValueError as e:
+        raise DispatchError(f"{src.name} is not JSON: {e}")
+    add_settings(paths, data, card, home)
+    if home and home.guest:
+        guest_settings(data, home)
+    if agent == "claude" and terminals.kind(paths.hub) == "own":
+        terminals.for_claude(data)
+    off = as_list(card.get("skills_off"))
+    if off:  # the value from the shared file wins
+        data["skillOverrides"] = {**{n: "off" for n in off}, **(data.get("skillOverrides") or {})}
+    if dirs:
+        perms = data.setdefault("permissions", {})
+        perms["additionalDirectories"] = list(dict.fromkeys([*(perms.get("additionalDirectories") or []), *dirs]))
+    body = json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    out = paths.settings / f"{hashlib.sha256(body.encode()).hexdigest()[:12]}.json"
+    if not out.exists():
+        out.write_text(body)
+    return out
+
+
+MARK = re.compile(r"\{\{\s*([A-Za-z_]+)\s*\}\}")
+MARKS = ("run", "role", "project", "title", "task", "status", "brief", "branch", "worktree", "scope", "done", "report")
+
+
+def brief_marks(run: dict, task: str) -> dict:
+    """Values of the brief template's marks: one set for lead.md and worker.md (case does not matter)."""
+    proj = run["where"] if run.get("repo") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
+    journal = "$UML_STATE/problems/" if run.get("guest") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
+    return {"run": run["run_id"], "role": run["role"], "project": run["project"], "title": run["title"],
+            "task": task.strip(), "status": run["status_file"], "brief": run["brief"], "branch": run["branch"],
+            "worktree": run["worktree"], "report": run.get("report") or "",
+            "scope": run.get("scope") or f"`{proj}` in your copy `{run['worktree']}` and `{journal}`",
+            "done": run.get("done") or ("the report is written and answers the brief" if run["role"] == "research" else
+                                        f"the criterion of the brief is met and proved: a commit in branch `{run['branch']}`, "
+                                        "the output of the check or a path to the file")}
+
+
+def fill_marks(tpl: str, marks: dict, where: str = "template") -> str:
+    unknown = sorted({m.group(1) for m in MARK.finditer(tpl)} - set(marks) - {k.upper() for k in marks})
+    if unknown:
+        raise DispatchError(f"{where}: unknown marks {', '.join('{{' + u + '}}' for u in unknown)}; "
+                            f"known: {', '.join(MARKS)}")
+    return MARK.sub(lambda m: marks[m.group(1).lower()], tpl)  # one pass: marks inside the task text stay as they are
+
+
+def build_brief(paths: Paths, run: dict, task: str) -> str:
+    tpl_file = paths.hub / "work" / "_template" / f"{run['role']}.md"
+    tpl = tpl_file.read_text() if tpl_file.is_file() else FALLBACK_BRIEF[run["role"]]
+    has_task = any(m.group(1).lower() == "task" for m in MARK.finditer(tpl))
+    body = fill_marks(tpl, brief_marks(run, task), tpl_file.name).rstrip()
+    if not has_task:
+        body += f"\n\n## Task: {run['title']}\n\n{task.strip()}"
+    mount = f"repos/{run['repo']['name']}/" if run.get("repo") else ""
+    problems = ("- Problems: in the report itself.\n" if run["role"] == "research" else
+                "- Problems: `$UML_STATE/problems/<YYYY-MM-DD>-" + f"{run['role']}-<short>.md`, not in the project's repository.\n" if run.get("guest") else
+                f"- Problems: `{mount}work/problems/<YYYY-MM-DD>-{run['role']}-<short>.md` in your copy.\n")
+    where = Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
+    return (
+        f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}\n## Paths\n\n"
+        f"- Status (UML_STATUS): `{run['status_file']}` — rewrite it whole: "
+        "`updated`, `state: active|idle|blocked|done`, `needs_owner: none|<decision · options · recommendation>`, "
+        "`shipped: none|<commit in main>`, `running: <n> (<names>)`, `next`.\n"
+        f"- Brief (UML_BRIEF): `{run['brief']}`\n"
+        f"{problems}"
+        f"- Project: `{where}`, branch `{run['branch']}`, run `{run['run_id']}`.\n"
+        f"- The dispatch script: `$UML_HUB/tools/dispatch/dispatch` (the working folder is the project's folder, "
+        "a relative path `tools/…` does not work from it).\n"
+    )
+
+
+def check_scope(paths: Paths, scope: str, home: repos.Home | None = None) -> list[str]:
+    """--scope — paths from the hub root: the scope-guard hook and dispatch merge read them; prose protects nothing here."""
+    items = split_scope(scope)
+    if home:  # with --outside too — only inside the project's repository: the merge would not see the rest
+        bad = [p for p in items if not in_scope(p, [home.mount], ()) or home.inside(p[len(home.mount) + 1:] or ".") != p]
+        if bad or not items:
+            raise DispatchError(f"--scope of project {home.project}: paths from the copy's root, inside {home.mount}/, not clear: {', '.join(bad) or 'empty'}")
+        return items
+    bad = [p for p in items if p != "." and (p.startswith(("/", "~")) or ".." in p.split("/") or re.search(r"[*?\[\];&|$<>(){}]", p)
+                                             or p.split("/")[0] == repos.MOUNT or not (paths.hub / p.split("/")[0]).exists())]
+    if bad or not items:
+        raise DispatchError(f"--scope needs paths from the hub root, separated by commas; not clear: {', '.join(bad) or 'empty'}")
+    return items
+
+
+def new_copy(sh: Shell, paths: Paths, project: str, run_id: str, base: str, home: repos.Home | None = None) -> dict:
+    new = paths.hub / "tools" / "worktree" / "new"
+    if not new.is_file():
+        raise DispatchError("no tools/worktree/new (sparse copies)")
+    code, out, err = sh.run([str(new), "--project", project, "--name", run_id, "--base", base,
+                             "--expect", home.repo if home else "hub"], cwd=paths.hub, timeout=600)
+    try:
+        wt = json.loads(out)
+        return {"worktree": wt["path"], "branch": wt["branch"], **({"repo_copy": wt["repo"]} if "repo" in wt else {})}
+    except (ValueError, KeyError, TypeError):
+        raise DispatchError(f"tools/worktree/new gave no copy (code {code}): {clip(err or out, 400)}")
+
+
+def take_main_copy(sh: Shell, paths: Paths, project: str, run_id: str, base: str) -> dict:
+    """workspace: main — the lead works in the main copy, one per machine."""
+    with file_lock(paths.state / "main-copy.lock", wait=30):
+        try:
+            wt = main_copy.take(sh, paths.hub, run_id, base)
+        except main_copy.Busy as e:
+            raise DispatchError(str(e))
+    return {"worktree": wt["path"], "branch": wt["branch"]}
+
+
+def create_terminal(sh: Shell, wt_path: str, title: str, command: str, clock, sleep, own: bool = False) -> dict:
+    """terminal create; repeated only on selector_not_found: there is surely no terminal, Orca does not see the copy yet."""
+    deadline = clock() + ORCA_SEES_COPY_SEC
+    while True:
+        try:
+            return sh.orca("terminal", "create", "--worktree", f"path:{wt_path}", "--title", title, "--command", command, own=own)
+        except DispatchError as e:
+            if e.code != "selector_not_found":
+                raise
+            if clock() >= deadline:
+                raise DispatchError(f"Orca did not see the copy in {ORCA_SEES_COPY_SEC:.0f} s, no agent started. A new workshop first needs "
+                                    f"`orca repo add --path <its folder>`; "
+                                    f"the copy stays: {wt_path} ({e})", code=e.code) from e
+        sleep(ORCA_RETRY_SEC)
+
+
+def parent_run(paths: Paths) -> dict | None:
+    """The run whose agent calls start (UML_RUN), with its scope; for the dispatcher and a plain chat — None."""
+    if not os.environ.get("UML_ROLE") or not os.environ.get("UML_RUN"):
+        return None
+    rid = os.environ["UML_RUN"]
+    run = read_json(paths.runs / f"{rid}.json", None) or {}
+    scope = run.get("scope_paths") or split_scope(os.environ.get("UML_SCOPE", ""))
+    if not scope:
+        raise DispatchError(f"cannot read the scope of run {rid} — it may not start a new run")
+    return {**run, "run_id": rid, "scope_paths": scope}
+
+
+def live_workers(paths: Paths, parent: str | None, project: str) -> list[dict]:
+    """Live workers of the same lead; one that finished by its status (done) holds no place."""
+    out = []
+    for r in load_runs(paths):
+        st = read_status(paths, r["run_id"])
+        if (r.get("role") == "worker" and r.get("parent") == parent and (parent or r.get("project") == project)
+                and run_open(r, st) and not str(st.get("state") or "").startswith("done")):
+            out.append(r)
+    return out
+
+
+def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: str, scope: str | None,
+            scope_paths: list[str], done: str | None, outside: str | None, parent: dict | None, card: dict,
+            task: str, program: tuple[str, str, str | None], show_first: str | None = None,
+            home: repos.Home | None = None) -> tuple[dict, Path]:
+    """The copy, settings, brief and run record — everything before the Orca terminal."""
+    in_main = role == "lead" and card.get("workspace") == "main"
+    if role == "worker":
+        try:
+            launch.require_free(scope_paths, live_workers(paths, (parent or {}).get("run_id"), project))
+        except policy.Refused as e:
+            raise DispatchError(str(e))
+    run_id = new_run_id(paths, project)
+    copy = take_main_copy(sh, paths, project, run_id, base) if in_main else new_copy(sh, paths, project, run_id, base, home)
+    if bool(home) != ("repo_copy" in copy):
+        raise DispatchError(f"copy {copy['worktree']} is of another repository: project {project} has just changed in {repos.FILE} — repeat")
+
+    settings = build_settings(paths, card, [copy["worktree"], str(paths.state)], home, program[0])
+    run = {"run_id": run_id, "project": project, "title": title, "role": role, **copy, "terminal": None, "pane": None, "orca_session": None,
+           "started": now_iso(), "state": "starting", "scope_paths": scope_paths, "main_copy": in_main,
+           "status_file": str(paths.status / f"{run_id}.md"), "brief": str(paths.briefs / f"{run_id}.md")}
+    if home:
+        run.update(repo=home.record(), where=home.where)
+        if home.guest:
+            run.update(guest=True, notes=home.notes, trunk=home.main, remote_branch=home.remote_branch(run_id))
+    run.update(zip(("agent", "model", "effort"), program))
+    if role == "research":
+        (paths.state / "reports").mkdir(exist_ok=True)
+        run["report"] = str(paths.state / "reports" / f"{run_id}.md")
+    if parent:
+        run["parent"] = parent["run_id"]
+    if outside or (parent or {}).get("scope_outside"):
+        run["scope_outside"] = outside or parent["scope_outside"]
+    if show_first or (parent or {}).get("show_first"):
+        run["show_first"] = show_first or parent["show_first"]
+    if scope:
+        run["scope"] = scope
+    if done:
+        run["done"] = done
+    Path(run["brief"]).write_text(build_brief(paths, run, task))
+    save_run(paths, run)
+    return run, settings
+
+
+def repo_card(sh: Shell, paths: Paths, home: repos.Home) -> dict:
+    """The card of a project from another repository — only from a fresh origin/main."""
+    for where, trunk in ((home.clone, home.main), *([(paths.hub, "main")] if home.guest else [])):
+        code, _, err = sh.git(where, "fetch", "origin", trunk)
+        if code != 0:
+            raise DispatchError(f"repository {home.repo if where == home.clone else 'of the workshop'}: git fetch: {clip(err, 300)}")
+    try:
+        card = policy.card_from_main(sh, home.clone, home.project, home, paths.hub)
+    except policy.Refused as e:
+        raise DispatchError(str(e))
+    if card.get("workspace") == "main":
+        raise DispatchError(f"{home.project}: workspace: main works only for the workshop's own projects")
+    return card
+
+
+def run_kind(paths: Paths, run: dict) -> str | None:
+    """The project's kind from its card, wherever it lives."""
+    if run.get("repo"):
+        try:
+            home = repos.of_run(run, paths.hub)
+            if not home.guest:
+                return parse_card(repos.show(home, home.card) or "").get("kind")
+        except repos.Broken:
+            return None
+    return load_card(paths.hub, run["project"]).get("kind")
+
+
+def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str, role: str = "lead",
+              base: str = "main", scope: str | None = None, done: str | None = None, outside: str | None = None,
+              clock=time.monotonic, sleep=time.sleep, agent: str = "claude", model: str | None = None,
+              effort: str | None = None, show_first: str | None = None) -> dict:
+    if not repos.NAME.fullmatch(project):
+        raise DispatchError(f"project name {project[:60]!r}: Latin letters, digits, \".\", \"_\", \"-\", not starting with a dot")
+    if role not in agents.ROLES:
+        raise DispatchError(f"role {role}: only {', '.join(agents.ROLES)}")
+    if role == "research" and (scope or outside):
+        raise DispatchError("research writes only its own report and needs no --scope or --outside; to change files use lead or worker")
+    try:
+        program = (agent, *agents.choose(agent, model, effort))
+    except ValueError as e:
+        raise DispatchError(str(e))
+    try:
+        home = repos.home(paths.hub, project)
+        if home:
+            repos.require_ready(home)
+            if home.agents and agent not in home.agents:
+                raise repos.Broken(f"only {', '.join(home.agents)} may see the code of {home.repo}: another program is another company; "
+                                   f"to allow it — agents of this repository in {repos.FILE}, on the owner's word")
+    except repos.Broken as e:
+        raise DispatchError(str(e))
+    if project != "hub" and not home and not (paths.hub / "projects" / project).is_dir():
+        raise DispatchError(f"no project projects/{project}")
+    tf = Path(task_file)
+    if not tf.is_file():
+        raise DispatchError(f"no task file {task_file}")
+    task = tf.read_text()
+    paths.ensure()
+    card_at = card_file(paths.hub, project)
+    card, wrong = (repo_card(sh, paths, home), []) if home else read_card(
+        card_at.read_text(errors="replace"), targets.current().by_card()) if card_at.is_file() else ({}, [])
+    if wrong:
+        raise DispatchError(f"card {project}/PROJECT.md: {'; '.join(wrong)}")
+    parent = parent_run(paths)
+    try:
+        if role == "worker":
+            launch.require_worker(scope, done)
+        scope_paths = [] if role == "research" else check_scope(paths, scope, home) if scope else default_scope(project, card, home)
+        launch.require_scope(scope_paths, project, card, parent, outside, home)
+        launch.require_same_repo(role, parent, home)
+    except (policy.Refused, repos.Broken) as e:
+        raise DispatchError(str(e))
+
+    own = terminals.kind(paths.hub) == "own"
+    if own:
+        try:
+            terminals.ready(paths.hub, sh.own_dir())
+        except terminals.NotBuilt as e:
+            raise DispatchError(str(e))
+    res = paths.hub / "tools" / "agent-hooks" / "resources.py"
+    if not res.is_file():
+        raise DispatchError("no tools/agent-hooks/resources.py (the resource check)")
+    code, out, err = sh.run([sys.executable, str(res), "check"], cwd=paths.hub, timeout=60)
+    if code != 0:
+        raise DispatchError(f"not enough resources, the start is postponed: {clip(out + err, 400)}")
+
+    # workers — one at a time: the next start sees this one's scope once the record is on disk
+    with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" else contextlib.nullcontext():
+        run, settings = new_run(sh, paths, project, title, role, base, scope, scope_paths, done, outside, parent, card, task,
+                                program, show_first, home)
+    in_main = run["main_copy"]
+
+    try:
+        res = create_terminal(sh, run["worktree"], clip(f"{project}: {title}", 60), agents.command(run, settings, own), clock, sleep, own)
+    except DispatchError as e:
+        run["state"] = "failed"
+        run["error"] = str(e)
+        save_run(paths, run)
+        if in_main:
+            main_copy.release(sh, run)
+        raise
+    term = res.get("terminal") or {}
+    run.update(terminal=term.get("handle"), pane=term.get("paneKey"), state="running")
+    save_run(paths, run)
+    return run
+
+
+# ---------------------------------------------------------------- Orca: what is alive
+
+
+def orca_snapshot(sh: Shell) -> dict:
+    """{'terminals': {handle: term}, 'agents': [...]}; an Orca error — DispatchError."""
+    terms, agents = [], []
+    usual = terminals.kind()
+    for own in (False, True):
+        if usual == ("own" if own else "orca") or own and terminals.any_own(sh.own_dir()):
+            terms += sh.orca("terminal", "list", "--limit", "500", own=own).get("terminals") or []
+            agents += sh.orca("agent", "list", own=own).get("agents") or []
+    return {"terminals": {t.get("handle"): t for t in terms if t.get("handle")}, "agents": agents}
+
+
+def wt_path_of(worktree_id: str | None) -> str:
+    return (worktree_id or "").split("::", 1)[-1]
+
+
+def run_orca_state(run: dict, snap: dict) -> tuple[str, dict | None]:
+    """(state: working|waiting|blocked|done|started|no terminal, the Orca agent or None)."""
+    term = snap["terminals"].get(run.get("terminal"))
+    pane = run.get("pane") or (term and term.get("paneKey")) or (term and f"{term.get('tabId')}:{term.get('leafId')}")
+    agent = next((a for a in snap["agents"] if pane and a.get("paneKey") == pane), None)
+    if agent is None and term is not None:
+        agent = next((a for a in snap["agents"] if a.get("kind") == "terminal"
+                      and wt_path_of(a.get("worktreeId")) == run.get("worktree")), None)
+    if term is None:
+        return "no terminal", agent
+    if agent and agent.get("state") == "unknown":  # our own host honestly does not know: the program has not reported yet
+        return "started", agent
+    return (agent.get("state") or "?") if agent else "started", agent
+
+
+def run_live(paths: Paths, run: dict, snap: dict | None) -> bool:
+    """The run goes on. A merged one goes on again while its status is active or the agent works."""
+    if run.get("state") != "merged":
+        return run.get("state") in ACTIVE_RUN_STATES
+    return run_open(run, read_status(paths, run["run_id"])) or bool(snap and run_orca_state(run, snap)[0] == "working")
+
+
+def run_program(run: dict) -> str:
+    """Role and model; old records mean Claude opus."""
+    return f"{run.get('role') or 'lead'}, {run.get('agent') or 'claude'} {run.get('model') or 'opus'}"
+
+
+def stale_wishes(paths: Paths) -> list[str]:
+    import wishes
+    rows = wishes.stale(paths)
+    return [f"## The owner's requests without an outcome ({len(rows)})", *rows] if rows else []
+
+
+def cmd_status(sh: Shell, paths: Paths, show_all: bool = False) -> list[str]:
+    return run_lines(sh, paths, show_all) + stale_wishes(paths)
+
+
+def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
+    head = dispatcher_line(paths)
+    runs = [r for r in load_runs(paths) if show_all or r.get("state") in (*ACTIVE_RUN_STATES, "merged")]
+    if not runs:
+        return [head, "No runs."]
+    try:
+        snap, orca_err = orca_snapshot(sh), None
+    except DispatchError as e:
+        snap, orca_err = None, str(e)
+    lines = [head]
+    for r in runs:
+        live = run_live(paths, r, snap)
+        if not (live or show_all):
+            continue
+        st = read_status(paths, r["run_id"])
+        orca = run_orca_state(r, snap)[0] if snap else "?"
+        if not live:
+            orca = r.get("state")
+        line = (f"{r['run_id']} · {r['project']} · {r['title']} · agent: {orca} · "
+                f"state: {st.get('state') or 'no status'} · next: {st.get('next') or '—'}")
+        if not is_none(st.get("needs_owner")):
+            line += " · waits for the owner"
+        if not is_none(st.get("shipped")):
+            line += f" · shipped: {st['shipped']}"
+        lines.append(f"{line} · {run_program(r)}")
+    if len(lines) == 1:
+        lines.append("No runs.")
+    if orca_err:
+        lines.append(f"Orca did not answer: {orca_err}")
+    return lines
+
+
+def cmd_send(sh: Shell, paths: Paths, run_id: str, text: str) -> None:
+    run = load_run(paths, run_id)
+    if not run.get("terminal"):
+        raise DispatchError(f"run {run_id} has no terminal")
+    at = time.time()
+    sh.orca("terminal", "send", "--terminal", run["terminal"], "--text", text, "--enter", own=terminals.is_own(run["terminal"]))
+    write_json(paths.sent / f"{run_id}.json", at)  # a file of its own: merge may be writing the run record right now
+
+
+def close_terminal(sh: Shell, run: dict) -> None:
+    if run.get("terminal"):
+        try:
+            sh.orca("terminal", "close", "--terminal", run["terminal"], "--tab", own=terminals.is_own(run["terminal"]))
+        except DispatchError as e:
+            if not any(gone in str(e).lower() for gone in ("not found", "unknown", "handle_stale")):
+                raise
+
+
+def attach_command(sh: Shell, paths: Paths, run_id: str) -> tuple[list[str], dict]:
+    """A person's window into the agent's terminal: the program and its variables. An Orca terminal opens in Orca itself."""
+    handle = load_run(paths, run_id).get("terminal")
+    if not terminals.is_own(handle):
+        raise DispatchError(f"{run_id} works in Orca — open its tab there")
+    program = terminals.binary()
+    if not program:
+        raise DispatchError(terminals.missing())
+    return [program, "attach", handle], {"AGENT_TERM_DIR": str(sh.own_dir())}
+
+
+def cmd_stop(sh: Shell, paths: Paths, run_id: str, sleep=time.sleep) -> str:
+    """Close the terminal and the task; the copy is removed at once if that is safe, otherwise — why it stays."""
+    import cleanup
+    run = load_run(paths, run_id)
+    close_terminal(sh, run)
+    with edit_run(paths, run_id) as run:
+        run.update(state="rejected" if run.get("rejected") else "stopped", stopped=now_iso())
+    if run.get("main_copy"):
+        return main_copy.release(sh, run)
+    return cleanup.after_stop(sh, paths, run, sleep)
+
+
+# ---------------------------------------------------------------- "Waiting for you"
+
+
+def split_ask(text: str) -> tuple[str, str, str]:
+    """needs_owner → (kind: decide|do, what, what go will do). "do: …" is a step for the owner."""
+    said = speech.local()
+    m = said.owner_step.match(text.strip())
+    step = re.match(r"\s*[:·—-]\s*(.*)$", text.strip()[m.end():]) if m else None
+    if step:
+        return "do", step.group(1).strip(), ""
+    parts = [p.strip() for p in text.split(" · ") if p.strip()]
+    what = parts[0] if parts else text.strip()
+    rec = parts[-1] if len(parts) > 1 else ""
+    label = said.recommendation.match(rec)
+    if label and rec[label.end():].strip(" :"):
+        rec = rec[label.end():].lstrip(" :")
+    return "decide", what, rec
+
+
+def load_asks(paths: Paths) -> dict:
+    """The questions; those recorded by earlier versions in another language read the same (`old` in the workshop's words)."""
+    data = read_json(paths.asks, None) or {"next": 1, "items": []}
+    old = speech.local().old
+    for it in data["items"]:
+        it["kind"] = old.get(it.get("kind"), it.get("kind"))
+    return data
+
+
+def sync_asks(paths: Paths) -> tuple[dict, list[dict]]:
+    """Compares asks.json with the statuses; returns (data, just opened ones). A number is never reused.
+
+    "Withdrawn by the lead" — only when the status was read and its needs_owner is already different; no status file is not a change.
+    A question (run, text) gets a number once: withdrawn and back again, it opens under the old number;
+    an answered one does not open until the lead changes needs_owner; changed and asked again — a new number.
+    """
+    with file_lock(paths.state / "asks.lock"):
+        data = load_asks(paths)
+        runs = {r["run_id"]: r for r in load_runs(paths)}
+        current, seen = {}, set()
+        for rid in runs:  # finished ones too: a question stays until answer or the lead closes it
+            if not (paths.status / f"{rid}.md").is_file():
+                continue
+            seen.add(rid)
+            need = read_status(paths, rid).get("needs_owner")
+            if not is_none(need):
+                current[rid] = need
+        for it in data["items"]:
+            if it["status"] == "open" and it["run"] in seen and current.get(it["run"]) != it["raw"]:
+                it.update(status="withdrawn", closed=now_iso())
+            elif it["status"] == "answered" and it["run"] in seen and current.get(it["run"]) != it["raw"]:
+                it["cleared"] = True  # the lead took the answer in: the same text later is a new question
+        by_key = {}
+        for it in data["items"]:  # the last question with this key
+            by_key[(it["run"], it["raw"])] = it
+        opened = []
+        for rid, raw in current.items():
+            old = by_key.get((rid, raw))
+            if old is not None and not (old["status"] == "answered" and old.get("cleared")):
+                if old["status"] == "withdrawn":  # the lead asks the same again — the old number
+                    old["status"] = "open"
+                    old.pop("closed", None)
+                continue  # open, or answered (the status is still old): not opened again
+            kind, what, go = split_ask(raw)
+            it = {"n": data["next"], "run": rid, "project": runs[rid]["project"], "kind": kind, "what": what,
+                  "go": go, "raw": raw, "status": "open", "opened": now_iso()}
+            data["next"] += 1
+            data["items"].append(it)
+            opened.append(it)
+        write_json(paths.asks, data)
+    return data, opened
+
+
+def ask_line(it: dict) -> str:
+    what = f"{it['project']}: {it['what']}" if it.get("project") and it["project"] != "hub" else it["what"]
+    if it["kind"] == "do":
+        return f"**{it['n']}** · do · {what}"
+    go = f" → go {it['n']}: {it['go']}" if it.get("go") else ""
+    return f"**{it['n']}** · decide · {what}{go}"
+
+
+def cmd_inbox(paths: Paths) -> list[str]:
+    paths.ensure()
+    sync_asks(paths)
+    with file_lock(paths.state / "asks.lock"):
+        data = load_asks(paths)
+        items = [it for it in data["items"] if it["status"] == "open"]
+        if not os.environ.get("UML_ROLE"):  # the dispatcher saw the question: no need to wake it for this
+            for it in items:
+                it["shown"] = True
+            write_json(paths.asks, data)
+    if not items:
+        return ["Nothing is waiting for you."]
+    return [f"## Waiting for you ({len(items)})", *(ask_line(it) for it in items)]
+
+
+def answer_text(it: dict, text: str, refused: tuple[list[str], str] | None = None) -> str:
+    t = text.strip()
+    if t.lower() == "go" and it.get("go"):
+        t = f"yes, do as recommended: {it['go']}"
+    elif t.lower() == "skip":
+        t = "no, do not do this; go on with the rest"
+    elif speech.local().done.fullmatch(t) and it["kind"] == "do":
+        t = "done, you can go on"
+    note = ""
+    if refused and refused[1] == policy.UNCLEAR:
+        note = (f"Warning: this is no consent to {kind_names(refused[0])} — {refused[1]}. Ask again and name one place: "
+                f"{' · '.join(targets.current().phrases())}. ")
+    elif refused and refused[1] == policy.UNREAD:
+        note = f"Warning: this is no consent to {kind_names(refused[0])}: the dispatcher asks the owner again. Wait for the next answer. "
+    elif refused:
+        note = (f"Warning: this is no consent to {kind_names(refused[0])} — meet the condition, set needs_owner: none "
+                "and ask again, now without a condition. ")
+    return (f"The owner's answer to the question \"{it['what']}\": {t}. {note}"
+            "Update needs_owner in the status and go on.")
+
+
+def kind_names(kinds: list[str]) -> str:
+    return " and ".join(policy.KIND_NAMES[k] for k in kinds)
+
+
+def record_approval(paths: Paths, it: dict, text: str) -> tuple[list[str], str] | None:
+    """Record the consent in an answer; for a "yes" that gave no consent — (to what, why)."""
+    given: list[str] = []
+    if (paths.runs / f"{it['run']}.json").is_file():
+        with edit_run(paths, it["run"]) as run:
+            given = policy.approve_from_answer(run, it, text, run_kind(paths, run))
+    return policy.no_consent(it, text, given)
+
+
+def cmd_show_first(paths: Paths, run_id: str, words: str) -> None:
+    """The owner said "show me first": until their "go" this work is not merged."""
+    with edit_run(paths, run_id) as run:
+        if run.get("state") == "merged":
+            raise DispatchError(f"{run_id} is already in main ({str(run.get('merged'))[:10]})")
+        run["show_first"] = words
+
+
+def cmd_approve(paths: Paths, run_id: str, kind: str, words: str, to: str | None = None) -> list[str]:
+    """Consent in the owner's words, without a question number ("publish demo-b to the site"). Returns the publishing targets."""
+    if kind not in policy.KINDS:
+        raise DispatchError(f"a consent is one of: {', '.join(policy.KINDS)}")
+    places: list[str] = []
+    run = load_run(paths, run_id)
+    if not targets.current().readable(words, targets.names_in({}, run)):
+        raise DispatchError(f"\"{words}\" — nothing is recorded: {policy.UNREAD}")
+    if kind == "merge" and policy.words().no_first.match(words):
+        raise DispatchError(f"\"{words}\" is a refusal — consent to merge is not recorded")
+    if kind == "publish":
+        said = targets.of_kind(words, run_kind(paths, run))
+        found = targets.find(said)
+        try:
+            places = targets.parse(to) if to else found.targets
+        except ValueError as e:
+            raise DispatchError(f"--to: unknown place \"{e}\"; record it so: {targets.how(run_id)}")
+        if to and (why := targets.forbids(said, places)):
+            raise DispatchError(f"{why}: \"{words}\" — consent to {', '.join(places)} is not recorded. If the owner asked for this place, "
+                                "pass on only those exact words; if not, ask the owner again")
+        if not places:
+            raise DispatchError(f"{policy.UNCLEAR}: \"{words}\" — consent is not recorded. If the owner named the place, record it: "
+                                + targets.how(run_id, words))
+    elif to:
+        raise DispatchError("--to is only for publish")
+    with edit_run(paths, run_id) as run:
+        policy.approve(run, [kind], words, to=places)
+    return places
+
+
+def cmd_reject(paths: Paths, run_id: str, words: str) -> list[int]:
+    """The owner rejected the work: the run is finished, its questions are closed. The terminal and the branch stay. Returns the numbers.
+
+    Merged work cannot be rejected, but its consent to publish is taken back too."""
+    paths.ensure()
+    with edit_run(paths, run_id) as run:
+        merged, had = run.get("state") == "merged", bool(policy.approvals(run, "publish"))
+        if merged:
+            policy.use_approvals(run, "publish")
+        else:
+            policy.reject(run, words)
+    if merged:
+        raise DispatchError(f"{run_id} is already in main ({str(run.get('merged'))[:10]}): feedback is a new task, not a rejection"
+                            + ("; the consent to publish is taken back" if had else ""))
+    sync_asks(paths)
+    closed = []
+    with file_lock(paths.state / "asks.lock"):
+        data = load_asks(paths)
+        for it in data["items"]:
+            if it["run"] == run_id and it["status"] == "open":
+                it.update(status="answered", answer=f"rejected: {words}", delivered=False, closed=now_iso())
+                closed.append(it["n"])
+        write_json(paths.asks, data)
+    return closed
+
+
+def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
+    paths.ensure()
+    sync_asks(paths)
+    with file_lock(paths.state / "asks.lock"):
+        data = load_asks(paths)
+        it = next((x for x in data["items"] if x["n"] == n), None)
+        if it is None:
+            raise DispatchError(f"no question {n}")
+        if it["status"] != "open":
+            how = {"answered": "already answered", "withdrawn": "withdrawn by the lead"}.get(it["status"], it["status"])
+            raise DispatchError(f"question {n} is closed: {how}")
+        refused = record_approval(paths, it, text)  # before sending: the lead calls merge right away
+        delivered = True
+        try:
+            cmd_send(sh, paths, it["run"], answer_text(it, text, refused))
+        except DispatchError:
+            run = next((r for r in load_runs(paths) if r["run_id"] == it["run"]), {})
+            if run and run_live(paths, run, None):
+                raise  # a live lead must get the answer; a finished one has nobody to take it
+            delivered = False
+        it.update(status="answered", answer=text, delivered=delivered, closed=now_iso())
+        write_json(paths.asks, data)
+    missing, why = refused or ([], "")
+    how = " or ".join(targets.how(it["run"]) if k == "publish" else f'`dispatch approve {it["run"]} {k} "<their words>"`'
+                       for k in missing)
+    then = ("If the owner named the place" if why == policy.UNCLEAR else "Their new words" if why == policy.UNREAD else
+            "The lead meets the condition and asks again; if the owner plainly said to do it now")
+    return {**it, "no_consent": f"no consent to {kind_names(missing)}: {why}. {then} — {how}" if missing else None}
+
+
+# ---------------------------------------------------------------- merge
+
+
+def require_shippable(paths: Paths, run: dict, approved: str | None) -> None:
+    """A report, work the owner rejected and "nothing to ship" are never merged, whatever the card says."""
+    if run.get("role") == "research":
+        raise DispatchError(f"{run['run_id']} is research: nothing to merge, the report is {run.get('report')}")
+    try:
+        policy.require_not_rejected(run)
+        policy.require_shown(run)
+    except policy.Refused as e:
+        raise DispatchError(f"merge refused: {e}")
+    st = read_status(paths, run["run_id"])
+    if st.get("state") == "done" and not is_none(st.get("nothing_to_ship")) and not approved:
+        raise DispatchError(f"by the lead's status there is nothing to merge: {st['nothing_to_ship']}; "
+                            "if there is, the lead rewrites the status first")
+
+
+def merge_gates(sh: Shell, paths: Paths, run: dict, outside: str | None, home: repos.Home | None = None, since: str | None = None) -> None:
+    """After the rebase, before checks: the card is intact, the scope, independent validation, hygiene."""
+    wt, hub = repos.folder(run), run["worktree"] if home else None
+    try:
+        card = policy.card_from_main(sh, wt, run["project"], home, hub)
+        trunk = home.tip if home else places.MAIN
+        if not (home and home.guest):  # a guest's card is in the workshop, and its repository's tidiness is its hosts' business
+            own = policy.require_branch_cards(sh, wt, run["project"], card is not None, home, hub)
+            policy.require_same_checks(card, own, outside)
+            card = own if card is None else card
+        if not outside:
+            policy.require_scope(sh, run, card, wt, home, since)
+            gates.require_no_secrets(wt, since or trunk)
+        gates.require_validation(sh, card, paths.state, run["run_id"], wt, trunk)
+        if not (home and home.guest):
+            gates.require_hygiene(sh, wt, hub, trunk, project_repo=bool(home))
+    except (policy.Refused, repos.Broken) as e:
+        raise DispatchError(f"merge refused: {e}")
+
+
+def merge_home(run: dict, hub: Path) -> repos.Home | None:
+    try:
+        home = repos.of_run(run, hub)
+        if home:
+            repos.require_clone(home.clone, home.url, home.repo)
+            if repos.git(run["repo_copy"], "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip() != str((home.clone / ".git").resolve()):
+                raise repos.Broken(f"{run['repo_copy']} is not a copy of repository {home.clone}")
+    except repos.Broken as e:
+        raise DispatchError(f"merge refused: {e}")
+    return home
+
+
+def require_way(sh: Shell, run: dict, home: repos.Home) -> None:
+    """The push goes to the project's repository: no own settings in the working copy, no replaced addresses in the shared ones."""
+    if sh.git(home.clone, "config", "--local", "--get-regexp", r"^url\..*insteadof$")[1].strip():
+        raise DispatchError(f"merge refused: the git settings of {home.clone} replace addresses (url.….insteadOf) — remove that")
+    ways = [sh.git(where, "remote", "get-url", "--push", "--all", "origin")[1].split() for where in (run["repo_copy"], home.clone)]
+    if not ways[0] or ways[0] != ways[1]:
+        raise DispatchError(f"merge refused: push from the copy goes to {', '.join(ways[0]) or 'nowhere'}, not to {home.url}")
+
+
+def merge_lock(home: repos.Home | None) -> str:
+    """Every repository has its own merge queue."""
+    return f"merge-{home.repo}.lock" if home else "merge.lock"
+
+
+def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, outside: str | None = None) -> None:
+    """The command is from the card on origin/main: a branch does not choose what checks it. From the branch — for a new project and when the
+    dispatcher accepted a new command (policy.require_same_checks). The tests are the branch's code and run here, without a sandbox."""
+    wt = Path(repos.folder(run))
+    folder = wt / home.folder if home else project_dir(wt, run["project"])
+    try:
+        card = policy.card_from_main(sh, wt, run["project"], home, run["worktree"] if home else None)
+    except policy.Refused as e:
+        raise DispatchError(f"merge refused: {e}")
+    if not (home and home.guest) and (card is None or policy.checks_accepted(outside)):
+        path = folder / "PROJECT.md"
+        card = parse_card(path.read_text()) if path.is_file() else load_card(paths.hub, run["project"])
+    checks = card.get("checks")
+    if is_none(checks):
+        raise DispatchError(f"PROJECT.md of project {run['project']} has no checks — merging without a check only with --no-checks")
+    code, out, err = sh.run(["/bin/sh", "-c", checks], cwd=folder, timeout=3600)
+    if code != 0:
+        tail = "\n".join((out + err).strip().splitlines()[-15:])
+        raise DispatchError(f"check `{checks}` failed (code {code}) — merge refused:\n{tail}")
+
+
+def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, lock_wait: float = 1800,
+              approved: str | None = None, outside: str | None = None) -> str:
+    if approved:
+        cmd_approve(paths, run_id, "merge", approved)
+    run = load_run(paths, run_id)
+    home = merge_home(run, paths.hub)
+    wt, branch = repos.folder(run), run["branch"]
+    require_shippable(paths, run, approved)
+    if not Path(wt).is_dir():
+        raise DispatchError(f"no copy {wt}")
+    paths.ensure()
+    with file_lock(paths.state / merge_lock(home), wait=lock_wait):
+        code, out, _ = sh.git(wt, "status", "--porcelain", "--untracked-files=no")
+        if code != 0 or out.strip():
+            raise DispatchError(f"uncommitted changes in the copy of {run_id} — merge refused")
+        code, cur, _ = sh.git(wt, "rev-parse", "--abbrev-ref", "HEAD")
+        if cur.strip() != branch:
+            raise DispatchError(f"the copy is on branch {cur.strip()}, expected {branch}: go back to it, no new branch is needed for the commits")
+        trunk, guest = home.tip if home else places.MAIN, bool(home and home.guest)
+        for where, name in ((wt, home.main if home else "main"), *([(run["worktree"], "main")] if guest else [])):
+            code, _, err = sh.git(where, "fetch", "origin", name)
+            if code != 0:
+                raise DispatchError(f"git fetch: {clip(err, 300)}")
+        why = onto_main.guest(sh, wt, trunk, home.remote_branch(run_id)) if guest else onto_main.put(sh, wt, trunk)
+        if why:
+            raise DispatchError(f"merge refused: {why}")
+        code, ahead, _ = sh.git(wt, "rev-list", "--count", f"{trunk}..HEAD")
+        if ahead.strip() == "0":
+            raise DispatchError(f"no new commits in branch {branch}")
+        sha = sh.git(wt, "rev-parse", "HEAD")[1].strip()
+        since = sh.git(wt, "merge-base", trunk, "HEAD")[1].strip() if guest else None  # a guest's branch may be behind the main one
+        merge_gates(sh, paths, run, outside, home, since)
+        if not no_checks:
+            run_checks(sh, paths, run, home, outside)
+        if not sha or sh.git(wt, "rev-parse", "HEAD")[1].strip() != sha:
+            raise DispatchError("a new commit appeared in the branch during the checks — merge refused: repeat merge")
+        if home:
+            require_way(sh, run, home)
+        with edit_run(paths, run_id) as run:  # during the checks the owner could answer or reject
+            require_shippable(paths, run, approved)
+            to = home.remote_branch(run_id) if guest else home.main if home else "main"
+            code, out, err = sh.git(wt, "push", "origin", f"{sha}:refs/heads/{to}", timeout=1800 if guest else 300)  # exactly the checked commit
+            if code != 0:
+                raise DispatchError(f"push to {to} refused ({'rules or hooks of that repository' if guest else f'{to} moved ahead? repeat merge'}): {clip(err or out, 300)}")
+            policy.use_approvals(run, "merge")
+            run.pop("show_first", None)  # shown and accepted: what follows merges by itself
+            run.update(state="merged", merged=sha, merged_at=now_iso())
+            if outside:
+                run["outside"] = outside
+        if guest:  # a guest does not touch the owner's copy or the main branch
+            link = re.search(r"https?://\S+", err)
+            return f"branch {to}, commit {sha[:10]}; not merged into {home.main}: a person opens the pull request" + (f": {link[0]}" if link else "")
+        note = update_local_main(sh, home.clone if home else paths.hub, home.main if home else "main")
+    return sha[:10] + (f" ({note})" if note else "")
+
+
+def main_checkout(sh: Shell, any_checkout: Path, trunk: str = "main") -> Path | None:
+    """The checkout that has branch main (usually the main copy), by `git worktree list`; none — None.
+
+    A lead also calls dispatch merge from its sparse copy: there HUB is the copy, not the main checkout.
+    """
+    code, out, _ = sh.git(any_checkout, "worktree", "list", "--porcelain")
+    if code != 0:
+        return None
+    path = None
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            path = line[len("worktree "):]
+        elif line.strip() == f"branch refs/heads/{trunk}" and path:
+            return Path(path)
+    return None
+
+
+def update_local_main(sh: Shell, hub: Path, trunk: str = "main") -> str:
+    """Fast-forward the local main to origin/main; if it fails — a short note, not an error."""
+    where = main_checkout(sh, hub, trunk)
+    if where is not None:  # main is checked out: fast-forward there (git forbids fetching into a checked-out branch)
+        code, out, err = sh.git(where, "merge", "--ff-only", repos.tip(trunk))
+    else:
+        code, out, err = sh.git(hub, "fetch", "origin", f"{trunk}:{trunk}")
+    return "" if code == 0 else "local main is not fast-forwarded: " + clip(err or out, 120)
+
+
+# ---------------------------------------------------------------- watcher
+
+
+def silent_minutes(paths: Paths, run: dict, agent: dict, now: float) -> int:
+    """How many minutes the agent "works" without a trace: no event in Orca, no write to the status.
+
+    Terminal output is no good here: Claude's drawn counter changes it even during an idle wait."""
+    marks = [float(agent.get("updatedAt") or 0) / 1000]
+    with contextlib.suppress(OSError):
+        marks.append((paths.status / f"{run['run_id']}.md").stat().st_mtime)
+    with contextlib.suppress(ValueError, TypeError):
+        marks.append(dt.datetime.fromisoformat(run.get("started")).timestamp())
+    return int((now - max(marks)) // 60) if max(marks) else 0
+
+
+def silent_limit() -> int:
+    try:
+        return max(1, int(os.environ.get("UML_SILENT_MIN") or SILENT_MIN))
+    except ValueError:
+        return SILENT_MIN
+
+
+def seen_without_orca(paths: Paths, run: dict, seen: dict, now: float, reason, agent: dict | None = None) -> tuple[str, str | None]:
+    """The terminal is there, the agent's state is not: (state by the status file, an event or None)."""
+    rid = run["run_id"]
+    state = (read_status(paths, rid).get("state") or "").split(" ")[0]
+    if state == "done":
+        return "done", None
+    if agent and run.get("agent", "claude") != "claude":  # the terminal lives, the program has not reported yet: that is visible anyway
+        return "started", None
+    since = seen.setdefault("unseen", {}).setdefault(rid, now)
+    if since is True or now - since < UNSEEN_SEC:  # True — already reported
+        return "started", None
+    seen["unseen"][rid] = True
+    why = reason(run) if reason else "look at the terminal"
+    return "started", f"{rid} ({run['project']}): no agent seen in the terminal — it did not start or closed; {why}"
+
+
+def keep_report(paths: Paths, run: dict, message) -> None:
+    """The result of an agent without Claude hooks outlives its terminal. For Claude status-gate writes it, for research — the agent."""
+    if run.get("agent", "claude") == "claude" or run.get("role") != "lead" or not str(message or "").strip():
+        return
+    out = paths.state / "reports" / f"{run['run_id']}.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(str(message).strip() + "\n")
+
+
+def awaits_turn(paths: Paths, seen: dict, rid: str, agent: dict | None) -> tuple[bool, bool]:
+    """(there is a new message to the agent, the agent's state is still from the turn before it). A counted message is in seen["sent"]."""
+    at = read_json(paths.sent / f"{rid}.json", 0)
+    if at <= seen.setdefault("sent", {}).get(rid, 0):
+        return False, False
+    updated = float((agent or {}).get("updatedAt") or 0) / 1000
+    if updated and updated < at:
+        return True, True
+    seen["sent"][rid] = at
+    seen["states"].pop(rid, None)  # a new turn: done will come again
+    return True, False
+
+
+def screen_reason(sh: Shell, run: dict) -> str:
+    """What the terminal waits for: the lines of the choice window above "1. …" on the screen. The agent's last message is no reason."""
+    unknown = "waits for an answer in its terminal, the reason on the screen is not recognised — look at the terminal"
+    try:
+        term = sh.orca("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60",
+                       own=terminals.is_own(run["terminal"])).get("terminal") or {}
+    except DispatchError:
+        return unknown
+    lines = [str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or []]
+    first = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"(?:[❯>]\s*)?1[.)]\s", lines[i])), None)
+    if first is None:
+        return unknown
+    block = []
+    for line in reversed(lines[:first]):
+        if re.fullmatch(r"[─━╌┄—-]{3,}.*", line) or len(block) >= 12:
+            break
+        if line:
+            block.insert(0, line)
+    if not block:
+        return unknown
+    return " · ".join(x for x in (clip(" ".join(block[:-1]), 200), clip(block[-1], 160)) if x)
+
+
+def ask_held(paths: Paths, run: dict | None, snap: dict | None, it: dict, now: float) -> bool:
+    """The question can wait: the lead's turn still goes on and is about to end — the question and the end become one event."""
+    if snap is None or run is None or run_orca_state(run, snap)[0] != "working":
+        return False
+    state = (read_status(paths, it["run"]).get("state") or "").split(" ")[0]
+    try:
+        opened = dt.datetime.fromisoformat(it["opened"]).timestamp()
+    except (KeyError, ValueError):
+        return False
+    return now - opened < ASK_HOLD_SEC.get(state, ASK_HOLD_SEC[None])
+
+
+def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None = None, reason=None) -> list[str]:
+    """Events since the last time; seen changes in place (what is already reported). reason(run) — what the terminal waits for."""
+    events = []
+    states = seen.setdefault("states", {})
+    gone = seen.setdefault("gone", [])
+    silent = seen.setdefault("silent", [])
+    again = seen.setdefault("again", [])  # merged ones that went on: we wait for the end of their turn
+    now = time.time() if now is None else now
+    if snap is not None:
+        for r in load_runs(paths):
+            rid = r["run_id"]
+            merged = r.get("state") == "merged"
+            if not merged and r.get("state") not in ACTIVE_RUN_STATES:
+                continue
+            st, agent = run_orca_state(r, snap)
+            sent, stale = awaits_turn(paths, seen, rid, agent)
+            if merged:
+                if not (sent or rid in again or run_live(paths, r, snap)):
+                    continue
+                if st in ("done", "no terminal"):
+                    again[:] = [x for x in again if x != rid]
+                elif rid not in again:
+                    again.append(rid)
+            if st == "no terminal":
+                if rid not in gone:
+                    gone.append(rid)
+                    events.append(f"{rid} ({r['project']}): the agent's terminal is gone")
+                continue
+            if st == "started" and not merged:
+                st, lost = seen_without_orca(paths, r, seen, now, reason, agent)
+                if lost:
+                    events.append(lost)
+            else:
+                seen.setdefault("unseen", {}).pop(rid, None)
+            if stale and st in ALERT_STATES:
+                continue
+            prev = states.get(rid)
+            states[rid] = st
+            if st in ALERT_STATES and st != prev:
+                if st == "done":
+                    keep_report(paths, r, (agent or {}).get("lastAssistantMessage"))
+                    msg = clip((agent or {}).get("lastAssistantMessage") or read_status(paths, rid).get("next"), 160)
+                else:
+                    msg = reason(r) if reason else "waits for an answer in its terminal"
+                events.append(f"{rid} ({r['project']}): agent {st}" + (f" — {msg}" if msg else ""))
+            quiet = silent_minutes(paths, r, agent, now) if st == "working" and agent else 0
+            if quiet < silent_limit():
+                if rid in silent:
+                    silent.remove(rid)  # alive again: the next silence is a new event
+            elif rid not in silent:
+                silent.append(rid)
+                events.append(f"{rid} ({r['project']}): silent for {quiet} min — hangs or waits for nothing; "
+                              f"ask: dispatch send {rid} \"Status? Go on with next from the status.\"")
+    data, _ = sync_asks(paths)
+    known = set(seen.setdefault("asks", []))
+    runs = {r["run_id"]: r for r in load_runs(paths)}
+    for it in data["items"]:  # all open ones, not only just opened: another command's answer could open a question too
+        if it["status"] != "open" or it["n"] in known or it.get("shown"):
+            continue
+        if ask_held(paths, runs.get(it["run"]), snap, it, now):
+            continue
+        seen["asks"].append(it["n"])
+        events.append("new question: " + ask_line(it))
+    return events
+
+
+CLAIM_NOTE = "This chat is the dispatcher. The previous one releases the watcher within about a second."
+OWNER_WAIT = 30.0  # how long a new dispatcher waits for the previous one's watcher to release the lock
+
+
+def is_claim(prompt) -> bool:
+    """The owner's words that make this chat the dispatcher: "/dispatch", "you are the dispatcher", "be the dispatcher",
+    "take the dispatcher role"; "ok", "so", "now" may stand before them.
+
+    The phrase is at the start of the prompt or of any sentence (after . ! ? or a line break);
+    a "?" right after it makes it a question, not an order."""
+    return bool(re.search(rf"(?:^|[.!?\n])\s*(?:/dispatch|{speech.local().any('claim')})(?=$|[\s.,!;:—–-])", str(prompt or ""), re.I))
+
+
+def read_dispatcher(paths: Paths) -> dict | None:
+    d = read_json(paths.dispatcher, None)
+    return d if isinstance(d, dict) and d.get("session_id") else None
+
+
+def write_dispatcher(paths: Paths, session_id: str, cwd: str | None = None) -> dict:
+    """Atomically (tmp + rename): this chat is the dispatcher."""
+    workshop.private(paths.state)
+    d = {"session_id": session_id, "cwd": cwd or os.getcwd(), "since": now_iso()}
+    write_json(paths.dispatcher, d)
+    return d
+
+
+def read_hook_session(stream=None, wait: float = 2.0) -> str | None:
+    """session_id from the hook's JSON on stdin; no stdin, garbage, silence longer than wait — None (never blocks)."""
+    import select
+    stream = stream or sys.stdin
+    try:
+        if stream.isatty():
+            return None
+        fd, buf, deadline = stream.fileno(), b"", time.monotonic() + wait
+        while time.monotonic() < deadline:
+            r, _, _ = select.select([fd], [], [], max(0.0, deadline - time.monotonic()))
+            if not r:
+                break
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            buf += chunk
+            try:
+                data = json.loads(buf.decode("utf-8", "replace"))
+                break
+            except ValueError:
+                continue
+        data = json.loads(buf.decode("utf-8", "replace")) if buf.strip() else {}
+    except (OSError, ValueError, AttributeError):
+        return None
+    sid = data.get("session_id") if isinstance(data, dict) else None
+    return str(sid) if sid else None
+
+
+def pid_alive(pid) -> bool:
+    try:
+        os.kill(int(pid), 0)
+    except (OSError, TypeError, ValueError):
+        return False
+    return True
+
+
+def watcher_info(paths: Paths) -> dict | None:
+    """The working watcher {session_id, pid, since} or None."""
+    w = read_json(paths.watcher, None)
+    return w if isinstance(w, dict) and pid_alive(w.get("pid")) else None
+
+
+def dispatcher_line(paths: Paths) -> str:
+    d = read_dispatcher(paths)
+    w = watcher_info(paths)
+    who = "not named"
+    if d:
+        since = str(d.get("since") or "?")
+        try:
+            since = dt.datetime.fromisoformat(since).strftime("%d.%m %H:%M")
+        except ValueError:
+            pass
+        who = f"{d['session_id'][:8]} · since {since}"
+    return f"dispatcher: {who} · watcher: " + (f"works ({w['pid']})" if w else "none")
+
+
+def take_watch_lock(paths: Paths, session: str | None, clock, sleep):
+    """The open lock file of the watcher or None (leave silently).
+
+    The lock is held: a watcher of this same chat already stands — None at once; this chat is the dispatcher by
+    dispatcher.json but the previous one holds the lock — wait up to OWNER_WAIT s until it notices the change and leaves."""
+    lock = open(paths.state / "watch.lock", "a+")
+    deadline = None
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return lock
+        except BlockingIOError:
+            pass
+        holder = read_json(paths.watcher, None) or {}
+        d = read_dispatcher(paths)
+        owner = bool(session and d and d["session_id"] == session and holder.get("session_id") != session)
+        if not owner:
+            lock.close()
+            return None
+        if deadline is None:
+            deadline = clock() + OWNER_WAIT
+        if clock() >= deadline:
+            lock.close()
+            return None
+        sleep(1)
+
+
+def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 20,
+              clock=time.monotonic, sleep=time.sleep, err=sys.stderr, session: str | None = None,
+              wall=time.time) -> int:
+    """The body of the Stop hook with asyncRewake: 0 — not the dispatcher, a watcher already stands or the dispatcher changed;
+    2 — an event or "I am alive". session — the chat's session_id from the hook's stdin (None — no comparison with dispatcher.json)."""
+    paths.ensure()
+    if session:
+        d = read_dispatcher(paths)
+        if not d or d["session_id"] != session:  # the owner's words give the role (dispatcher-claim.py), not the first open chat
+            return 0
+    import cleanup
+    lock = take_watch_lock(paths, session, clock, sleep)
+    if lock is None:
+        return 0
+
+    def replaced() -> bool:
+        d = read_dispatcher(paths) if session else None
+        return bool(d and d["session_id"] != session)
+
+    try:
+        write_json(paths.watcher, {"session_id": session, "pid": os.getpid(), "since": now_iso()})
+        start = clock()
+        orca_fail = 0
+        while True:
+            if replaced():
+                return 0
+            seen = read_json(paths.watch_seen, None) or {}
+            try:
+                snap = orca_snapshot(sh)
+                orca_fail = 0
+            except DispatchError as e:
+                snap, orca_fail = None, orca_fail + 1
+                if orca_fail == 3 and not seen.get("orca_down"):
+                    seen["orca_down"] = True
+                    write_json(paths.watch_seen, seen)
+                    print(f"dispatch watch: Orca has not answered 3 times in a row: {e}", file=err)
+                    return 2
+            if snap is not None:
+                seen.pop("orca_down", None)
+            events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r))
+            write_json(paths.watch_seen, seen)
+            cleanup.sweep_if_due(sh, paths, snap, wall())
+            if events:
+                print("dispatch watch: " + "; ".join(events) + ". See `dispatch status` and `dispatch inbox`.", file=err)
+                return 2
+            if clock() - start + interval >= timeout - 60:
+                print("dispatch watch: I am alive, no events.", file=err)
+                return 2
+            end = clock() + interval
+            while clock() < end:  # sleep by the second: a change of dispatcher releases the lock at once, not after a cycle
+                if replaced():
+                    return 0
+                sleep(min(1.0, end - clock()))
+    finally:
+        w = read_json(paths.watcher, None)
+        if isinstance(w, dict) and w.get("pid") == os.getpid():
+            with contextlib.suppress(OSError):
+                paths.watcher.unlink()
+        lock.close()
+
+
+# ---------------------------------------------------------------- recover
+
+
+def cmd_recover(sh: Shell, paths: Paths) -> list[str]:
+    runs = load_runs(paths)
+    snap = orca_snapshot(sh)
+    lost, undelivered, starting = [], [], []
+    for r in runs:
+        rid = r["run_id"]
+        st = read_status(paths, rid)
+        if run_live(paths, r, snap):
+            orca, _ = run_orca_state(r, snap)
+            if r.get("state") == "starting" or not r.get("terminal"):
+                starting.append(f"- {rid} ({r['project']}): the start is not finished — `dispatch stop {rid}` and start again")
+            elif orca == "no terminal":
+                lost.append(f"- {rid} ({r['project']}): no terminal, status: {st.get('state') or 'none'} — "
+                            f"copy {r['worktree']}; `dispatch stop {rid}` or start again")
+        if (r.get("state") in ACTIVE_RUN_STATES and not r.get("rejected") and st.get("state") == "done"
+                and is_none(st.get("shipped")) and is_none(st.get("nothing_to_ship"))):
+            how = (f"`dispatch merge {rid}`" if is_none(st.get("needs_owner"))
+                   else "waits for the owner's answer: `dispatch inbox`; if rejected — `dispatch reject`")
+            undelivered.append(f"- {rid} ({r['project']}): the lead finished, but it is not in main — {how}")
+    known = {r.get("terminal") for r in runs}
+    active_wt = {r["worktree"]: r["run_id"] for r in runs if run_live(paths, r, snap)}
+    strays = [f"- {h} · {t.get('title') or ''} · copy of run {active_wt[t.get('worktreePath')]} — "
+              "the terminal lives under another handle (Orca restarted?)"
+              for h, t in snap["terminals"].items() if h not in known and t.get("worktreePath") in active_wt]
+    import cleanup
+    left = [f"- {rid}: {why}" for rid, why in cleanup.leftovers(paths).items()]
+    out = []
+    for head, rows in (("Lost", lost), ("Not delivered", undelivered), ("Did not start", starting),
+                       ("Terminals without a run", strays), ("Copies of closed tasks not removed", left)):
+        if rows:
+            out += [f"## {head} ({len(rows)})", *rows]
+    out += stale_wishes(paths)
+    return out or ["All in order: runs and terminals match, nothing undelivered."]

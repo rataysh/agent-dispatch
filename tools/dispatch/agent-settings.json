@@ -1,0 +1,133 @@
+{
+  "_comment": "Settings of every agent launched by tools/dispatch/dispatch: claude --settings <this file, plus skillOverrides>. Shared hub guards (they are lost in projects/<project>) run through hub-hook.sh, which skips a guard the hub's own .claude/settings.json already runs in a session of the hub root; dispatcher-only hooks (wake.sh) are NOT here; hooks of this workshop only are in hub-settings.json (own_settings.py). Permissions: no bypassPermissions (its confirmation screen hangs the agent); the allow list lets the agent work without prompts, deny and hooks still apply.",
+  "permissions": {
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "NotebookEdit",
+      "WebFetch",
+      "WebSearch",
+      "Agent",
+      "Skill",
+      "TodoWrite",
+      "ToolSearch",
+      "Monitor",
+      "TaskStop"
+    ],
+    "deny": [
+      "AskUserQuestion"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" secret-guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" scope-guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" dispatch-guard.py",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" git-guard.py",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" publish-guard.py",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" git-behind-guard.py",
+            "timeout": 40
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" subagent-model-guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Agent|Task|mcp__ccd_session__start_session",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" subagent-model-guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${UML_HUB:-$(git rev-parse --show-toplevel)}/.claude/hooks/ask-guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${UML_HUB:-$(git rev-parse --show-toplevel)}/.claude/hooks/status-gate.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${UML_HUB:-$(git rev-parse --show-toplevel)}/.claude/hooks/status-gate.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" recall.py",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
