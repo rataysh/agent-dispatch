@@ -103,7 +103,7 @@ def working(paths, snap: dict | None, notes: dict) -> list[dict]:
         said, rests = core.said_state(st), core.rests(paths, run["run_id"], st)
         if rests and (said == "done" or said != "active" and not core.is_none(st.get("needs_owner"))):
             continue
-        agent = core.agent_state(run, snap)[0] if snap else "?"
+        agent = core.settled_state(paths, run, snap)[0] if snap else "?"
         how = "unknown" if snap is None else "rests" if rests and said == "idle" and agent != "no terminal" else "works" if agent in ("working", "started") else "stopped"
         since = None
         with contextlib.suppress(ValueError, TypeError):

@@ -245,14 +245,14 @@ def claim(data: dict, program: str) -> str | None:
 
 
 def appoint(state: Path, session: str, cwd: str | None, program: str) -> str:
+    import codex_wake
     import dispatch_core as core
-    import page_server
     engine, source = state / "core", workshop.HUB
     core.Paths(state=state, hub=engine).ensure()
     first = not info(engine)
     sync(engine, source, version_of(source))
-    core.write_dispatcher(core.Paths(state=state, hub=engine), session, cwd)
-    page_server.keep(state)
+    core.write_dispatcher(core.Paths(state=state, hub=engine), session, cwd, program)
+    codex_wake.keep_both(state)
     return words(engine, program, source) + (skipped(engine) if first else "")
 
 
@@ -278,13 +278,13 @@ def main(argv: list[str]) -> int:
         data = {}
     try:
         if argv[:1] == ["refresh"]:
-            import page_server
+            import codex_wake
             personal.settle(data.get("cwd"))
             engine, source = state_dir() / "core", workshop.HUB
             have = info(engine) or {}
             if (have.get("version"), have.get("build")) != (version_of(source), personal.build_of(source)):
                 sync(engine, source, version_of(source))
-            page_server.keep(engine.parent)
+            codex_wake.keep_both(engine.parent)
             return 0
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
     except Exception as e:  # noqa: BLE001 — a hook never gets in the way of the person's prompt, but says what is wrong

@@ -33,7 +33,8 @@ def parse(path: str, text: str) -> dict:
         raise Damaged(f"{path}: generated and cache are lists of folder names")
     if any(not isinstance(j, dict) or set(j) != {"glob", "why"} for j in data.get("junk", [])):
         raise Damaged(f"{path}: junk is a list of objects with glob and why")
-    if "note" in data and (not isinstance(data["note"], dict) or set(data["note"]) != {"file", "text"} or "/" in data["note"]["file"]):
+    if "note" in data and (not isinstance(data["note"], dict) or set(data["note"]) != {"file", "text"} or any(not isinstance(v, str) for v in data["note"].values())
+                           or data["note"]["file"] in ("", ".", "..") or "/" in data["note"]["file"]):
         raise Damaged(f"{path}: note is an object with file and text")
     return {**{k: [] for k in LISTS}, **data}
 

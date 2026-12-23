@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub const PREFIX: &str = "own_";
+const LOG_MAX: u64 = 1 << 20;
 const GRACE: Duration = Duration::from_secs(3);
 
 /// An error for the caller: code and text.
@@ -60,6 +61,9 @@ pub fn handles() -> Vec<String> {
 }
 
 pub fn log(line: &str) {
+    if fs::metadata("agent-term.log").is_ok_and(|m| m.len() > LOG_MAX) {
+        let _ = fs::rename("agent-term.log", "agent-term.log.old");
+    }
     if let Ok(mut f) = sys::private_file().append(true).open("agent-term.log") {
         let _ = writeln!(f, "{} {line}", crate::now_ms());
     }

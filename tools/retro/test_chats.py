@@ -1,6 +1,8 @@
 """The format of chats: copies, subagents, the owner's words, secrets."""
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from retro_testkit import COPIES, LEAD, LEAD_WORDS, MAIN, Base, Log
 
@@ -17,6 +19,18 @@ class Reading(Base):
             self.save(Log().owner(0, "not ours"), folder, "ffffffff")
         texts = [e.text for c in self.load() for e in c.events]
         self.assertEqual(texts, ["hello"] * 3)
+
+    def test_a_project_next_door_with_a_longer_name_is_not_ours(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            hub = Path(tmp).resolve() / "my-hub"
+            for name in ("my-hub", "my-hub-tools", "copies/a", "copies/a-b"):
+                (hub.parent / name).mkdir(parents=True)
+            with mock.patch.object(ch.workshop, "main_copy", return_value=hub), mock.patch.object(ch.workshop, "copies_dirs", return_value=[hub.parent / "copies/a"]):
+                base = hub.parent / "chats"
+                names = {n: ch.folder_name(hub.parent / n) for n in ("my-hub", "my-hub/tools/x", "my-hub-tools", "my-hub-tools/x", "copies/a/run-1", "copies/a-b/run-1")}
+                for n in names.values():
+                    (base / n).mkdir(parents=True, exist_ok=True)
+                self.assertEqual({Path(d).name for d in ch.workshop_dirs(str(base))}, {names["my-hub"], names["copies/a/run-1"], names["my-hub/tools/x"]} - {names["my-hub-tools/x"]})
 
     def test_answer_repeated_in_rows_is_billed_once(self):
         usage = {"input_tokens": 10, "cache_creation_input_tokens": 90, "cache_read_input_tokens": 500, "output_tokens": 5}

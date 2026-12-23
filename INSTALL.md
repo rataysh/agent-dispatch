@@ -38,7 +38,7 @@ Wait for a clear yes.
 - No Homebrew: do not install it. Python — from python.org, Rust — from rustup.rs.
 - `claude` older than 2.1.329: ask to update.
 
-**Check:** `python ok` and `git ok` are printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell. It must be zsh or bash, not fish or csh.
+**Check:** `python ok` and `git ok` are printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell. zsh and bash are the tested ones; from csh and fish agents start too: the shell gives its PATH and settings, `sh` runs the line.
 
 ## 3. The plugin
 

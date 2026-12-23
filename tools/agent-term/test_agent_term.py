@@ -90,6 +90,45 @@ class AgentTerm(unittest.TestCase):
     def state(self, handle):
         return next((a["state"] for a in self.call("agent", "list")["agents"] if a["paneKey"] == handle), None)
 
+    def test_a_line_for_sh_runs_whatever_shell_the_person_has(self):
+        line = "A='it''s' B=\"x y\" sh -c 'echo \"$A|$B|${AGENT_TERM_LINE:-gone}\" > out; echo ok!' && test -f out && echo done > end"
+        for shell in ("/bin/sh", "/bin/zsh", "/bin/csh", "/bin/tcsh", shutil.which("fish")):
+            if not shell or not Path(shell).exists():
+                continue
+            with self.subTest(shell=shell):
+                self.env["SHELL"] = shell
+                for name in ("out", "end"):
+                    (self.work / name).unlink(missing_ok=True)
+                self.start(line)
+                until((self.work / "end").exists)
+                self.assertEqual((self.work / "out").read_text(), "its|x y|gone\n")
+
+    def test_csh_gives_its_own_settings(self):
+        if not Path("/bin/tcsh").exists():
+            self.skipTest("no tcsh")
+        self.env["SHELL"] = "/bin/tcsh"
+        home = Path(self.env["HOME"])
+        (home / ".cshrc").write_text("setenv FROM_RC yes\n")
+        (home / ".login").write_text("setenv FROM_LOGIN yes\n")
+        self.start("echo $FROM_RC $FROM_LOGIN > out")
+        until(lambda: (self.work / "out").exists() and (self.work / "out").read_text())
+        self.assertEqual((self.work / "out").read_text(), "yes yes\n")
+
+    def test_the_folder_is_not_taken_behind_a_link(self):
+        there = self.work / "somebody"
+        there.mkdir(mode=0o755)
+        there.chmod(0o755)
+        link = self.work / "link"
+        link.symlink_to(there)
+        for name in (str(link), f"{link}/"):
+            got = json.loads(subprocess.run([self.bin, "terminal", "list", "--json"], env={**self.env, "AGENT_TERM_DIR": name}, capture_output=True, text=True).stdout)
+            self.assertFalse(got["ok"], got)
+        self.assertEqual(stat.S_IMODE(there.stat().st_mode), 0o755)
+
+    def test_a_title_cannot_draw_in_the_window(self):
+        self.start("sleep 30", title="a\x1b[2Jb\x07")
+        self.assertEqual(self.call("terminal", "list")["terminals"][0]["title"], "a[2Jb")
+
     def test_rust_rules(self):
         got = subprocess.run(["cargo", "test", "--quiet"], cwd=HERE, capture_output=True, text=True)
         self.assertEqual(got.returncode, 0, got.stdout[-2000:] + got.stderr[-2000:])

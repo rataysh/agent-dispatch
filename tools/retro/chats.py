@@ -69,6 +69,12 @@ def copies_names():
     return [folder_name(d) for d in workshop.copies_dirs()]
 
 
+def neighbours(folder):
+    """Paths of folders next to this one whose name only begins with its name: my-hub-tools is another project, not my-hub/tools."""
+    folder = str(folder).rstrip("/")
+    return [p for p in glob.glob(glob.escape(folder) + "[!A-Za-z0-9]*") if os.path.isdir(p)]
+
+
 def workshop_dirs(base):
     """Folders of the workshop's chats. The name is the path where every character except letters and digits became "-".
 
@@ -79,11 +85,15 @@ def workshop_dirs(base):
         clones = sorted({folder_name(home.clone) for home in repos.table().values()})
     except repos.Broken:
         clones = []
+    ours = (workshop.main_copy(), *workshop.copies_dirs())
+    others = [n for d in ours for p in neighbours(d) if not any(str(o).startswith(p + "/") for o in ours) and (n := folder_name(p)) not in (main, *copies, *clones)]
     out = []
     for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
         mine = (name in (main, *copies) or name.startswith((main + "--claude-worktrees-", main + "-projects-",
                                                          main + "-tools", *(c + "-" for c in copies)))
                 or name in clones or name.startswith(tuple(c + "--claude-worktrees-" for c in clones)))
+        if any(name == o or name.startswith(o + "-") for o in others) and name not in clones:
+            continue
         if mine and not name.startswith(tuple(c + "-probe" for c in copies)):
             out.append(os.path.join(base, name))
     return out

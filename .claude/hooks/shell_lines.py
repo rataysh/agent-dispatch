@@ -1,6 +1,7 @@
 """Splits a Bash line into the commands it runs, for the guards. Catches ordinary spellings, not every trick of the shell. Not a hook itself."""
 from __future__ import annotations  # an old Python must load the file: hooklib then says that it is old
 
+import ast
 import os
 from pathlib import Path
 import re
@@ -50,12 +51,19 @@ def _subshells(text: str) -> list[str]:
 
 
 MAX_DEPTH = 8
+
+
+class Quoted(str):
+    """A word whose > stood in quotes: text, not a redirect (grep '>' a.txt)."""
+
+
 CUT = "\0cut"  # stands where the next command runs whatever became of the previous one
 
 
 def _scan(cmd: str) -> tuple[list[list[str]], list[str]]:
     """(simple commands as word lists with [CUT] wherever they are not joined by &&, bodies of nested substitutions)."""
-    cmds, words, cur, nested, i = [], [], None, [], 0
+    cmds, words, cur, nested, i, bare = [], [], None, [], 0, False  # bare: the word has a > outside quotes
+    word = lambda: cur if bare or ">" not in cur else Quoted(cur)  # noqa: E731
     while i < len(cmd):
         ch = cmd[i]
         if ch == "'":
@@ -82,11 +90,11 @@ def _scan(cmd: str) -> tuple[list[list[str]], list[str]]:
             j = cmd.find("\n", i)
             i = len(cmd) if j == -1 else j
             continue
-        redirect = ch == "&" and (cmd[i - 1: i] == ">" or cmd[i + 1: i + 2] == ">")
+        redirect = (ch == "&" and (cmd[i - 1: i] == ">" or cmd[i + 1: i + 2] == ">")) or (ch == "|" and bare and cur.endswith(">"))
         if ch in " \t\r" or (ch in ";&|()\n`" and not redirect):
             if cur is not None:
-                words.append(cur)
-                cur = None
+                words.append(word())
+                cur, bare = None, False
             if ch not in " \t\r":
                 if words:
                     cmds.append(words)
@@ -95,10 +103,10 @@ def _scan(cmd: str) -> tuple[list[list[str]], list[str]]:
                     cmds.append([CUT])
             i += 1
             continue
-        cur = (cur or "") + ch
+        cur, bare = (cur or "") + ch, bare or ch == ">"
         i += 1
     if cur is not None:
-        words.append(cur)
+        words.append(word())
     if words:
         cmds.append(words)
     return cmds, nested
@@ -133,6 +141,47 @@ def commands(cmd: str, cwd: str | Path = ".") -> list[tuple[list[str], Path]]:
     return [c for c in linked(cmd, cwd) if c[0] != [CUT]]
 
 
+STARTS = {"system", "popen", "run", "call", "check_call", "check_output", "Popen", "getoutput", "getstatusoutput",
+          "execv", "execve", "execvp", "execvpe", "spawnv", "spawnvp"}
+NODE = re.compile(r"\b(?:exec|execFile|spawn)(?:Sync)?\(\s*(['\"`])(.*?)\1(?:\s*,\s*\[(.*?)\])?", re.S)
+
+
+def in_code(name: str, argv: list[str]) -> tuple[list[list[str]], list[str]]:
+    """(commands as words, command lines) started by `python3 -c '…'` and `node -e '…'`, when they are written there as they are."""
+    python = re.fullmatch(r"python[\d.]*", name)
+    if not python and name != "node":
+        return [], []
+    flag = next((i for i, a in enumerate(argv[1:], 1) if (re.fullmatch(r"-[A-Za-z]*c", a) if python else a in ("-e", "--eval", "-p", "-pe"))), None)
+    if flag is None or flag + 1 >= len(argv):
+        return [], []
+    code, started, lines = argv[flag + 1], [], []
+    if not python:
+        for m in NODE.finditer(code[:20000]):  # the search is slow on odd input, a hook has seconds
+            if m[3] is None:
+                lines.append(m[2])
+            else:
+                started.append([m[2], *(b for _, b in re.findall(r"(['\"`])(.*?)\1", m[3]))])
+        return started, lines
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        return [], []
+
+    def said(node) -> str:
+        parts = node.values if isinstance(node, ast.JoinedStr) else [node]
+        return "".join(p.value if isinstance(p, ast.Constant) and isinstance(p.value, str) else "?" for p in parts)
+
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and (getattr(call.func, "attr", None) or getattr(call.func, "id", None)) in STARTS:
+            given = [*call.args, *(k.value for k in call.keywords if k.arg == "args")]
+            words = next((a for a in given if isinstance(a, (ast.List, ast.Tuple))), None)
+            if words is not None:
+                started.append([said(w) for w in words.elts])
+            elif given and isinstance(given[0], (ast.Constant, ast.JoinedStr)):
+                lines.append(said(given[0]))
+    return [w for w in started if w], lines
+
+
 def _run(words: list[str], here: Path, depth: int, seen: set) -> list[tuple[list[str], Path]]:
     """One simple command and everything it starts itself. seen: npx --a npx --b … reads the same words many ways, each reading is opened once."""
     argv, out = _unwrap(words), []
@@ -144,6 +193,8 @@ def _run(words: list[str], here: Path, depth: int, seen: set) -> list[tuple[list
         flag = next((i for i, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c", a)), None)
         if flag and flag + 1 < len(argv):
             out += linked(argv[flag + 1], here, depth + 1)
+            if any(">" in w and not isinstance(w, Quoted) for w in argv[flag + 2:]):  # sh -c '…' > file: the file is written by the outer one
+                out.append(([":", *argv[flag + 2:]], here))
         else:
             out.append((argv, here))
         for i, word in enumerate(argv):  # bash <<< 'command'
@@ -156,6 +207,8 @@ def _run(words: list[str], here: Path, depth: int, seen: set) -> list[tuple[list
         out.append((argv, here))
         argv = no_redirects(argv) or argv
     started, lines = inside(argv)
+    coded, coded_lines = in_code(name, argv)
+    started, lines = [*started, *coded], [*lines, *coded_lines]
     where = folder_of(argv, here)
     for inner in started:
         out += _run(inner, where, depth + 1, seen)

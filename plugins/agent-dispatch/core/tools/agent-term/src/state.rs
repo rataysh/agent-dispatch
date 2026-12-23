@@ -30,10 +30,12 @@ fn text<'a>(event: &'a Value, key: &str) -> &'a str {
     event[key].as_str().unwrap_or("")
 }
 
-/// The turn ended, but a background task or a timer will wake the agent up.
+/// The turn ended, but a background task or a timer will wake the agent up. A watch without a command of its own is not work: a published
+/// page leaves one behind for as long as the chat is open.
 fn will_wake(event: &Value) -> bool {
     let over = ["completed", "failed", "killed", "stopped", "cancelled"];
-    let live = |t: &Value| !over.contains(&text(t, "status"));
+    let watch = |t: &Value| text(t, "type") == "monitor" && t["command"] == false;
+    let live = |t: &Value| !over.contains(&text(t, "status")) && !watch(t);
     event["background_tasks"].as_array().is_some_and(|l| l.iter().any(live))
         || event["session_crons"].as_array().is_some_and(|l| !l.is_empty())
 }
@@ -145,6 +147,15 @@ mod tests {
     fn unknown_until_first_event_and_after_exit() {
         assert_eq!(run(&[(1, ev("SessionStart", ""))]).state, None);
         assert_eq!(run(&[(1, ev("UserPromptSubmit", "")), (2, ev("SessionEnd", ""))]).state, None);
+    }
+
+    #[test]
+    fn a_watch_of_a_published_page_is_not_work() {
+        let stop = |tasks: Value| run(&[(1, ev("UserPromptSubmit", "")), (2, json!({"hook_event_name": "Stop", "background_tasks": tasks}))]).state;
+        assert_eq!(stop(json!([{"status": "running", "type": "monitor", "command": false}])), Some("done"));
+        assert_eq!(stop(json!([{"status": "running", "type": "monitor", "command": true}])), Some("working"));
+        assert_eq!(stop(json!([{"status": "running", "type": "shell", "command": true}])), Some("working"));
+        assert_eq!(stop(json!([{"status": "running"}])), Some("working"));
     }
 
     fn told(all: &[&str]) -> (Option<&'static str>, String) {

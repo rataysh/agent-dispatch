@@ -39,8 +39,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards git-guard publish-guard git-behind-guard subagent-model-guard",
-            "timeout": 105
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards git-guard publish-guard git-behind-guard subagent-model-guard edit-guard",
+            "timeout": 110
           }
         ]
       },

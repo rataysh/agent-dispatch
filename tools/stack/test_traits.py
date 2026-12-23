@@ -14,7 +14,8 @@ class TraitsTests(unittest.TestCase):
 
     def test_damage_is_named(self):
         bad = ("{", "[]", "{}", {"marker": ""}, {"marker": "S", "x": 1}, {"marker": "S", "cache": "C"}, {"marker": "S", "generated": ["a/b"]},
-               {"marker": "S", "junk": [{"glob": "x"}]}, {"marker": "S", "note": {"file": "x"}}, {"marker": "S", "note": {"file": "../x", "text": "t"}})
+               {"marker": "S", "junk": [{"glob": "x"}]}, {"marker": "S", "note": {"file": "x"}}, {"marker": "S", "note": {"file": "../x", "text": "t"}},
+               *({"marker": "S", "note": {"file": name, "text": "t"}} for name in ("", ".", "..", 5)))
         for text in bad:
             with self.subTest(text=text), self.assertRaisesRegex(traits.Damaged, "^stacks/s"):
                 traits.parse("stacks/s", text if isinstance(text, str) else json.dumps(text))

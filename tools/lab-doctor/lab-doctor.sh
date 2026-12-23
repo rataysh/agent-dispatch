@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lab-doctor — read-only check of what THIS machine can do for the hub (≈ 2 min: it runs the tests of the guards).
-# Prints one line per capability: ok / missing / unknown. Never changes anything.
+# Prints one line per capability: ok / missing / unknown. Changes no files; the line about worktrees asks the git server for news (git fetch).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 get() { if [ "$(uname -s)" = Darwin ]; then echo "brew install $1"; else echo "install $1 with the package manager of this system"; fi; }

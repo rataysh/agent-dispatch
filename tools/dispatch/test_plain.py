@@ -113,6 +113,28 @@ class TestPlain(installed.Installed):
         with self.assertRaisesRegex(core.DispatchError, "not trusted yet in Claude Code"):
             self.start("notes")
 
+    def test_a_start_that_failed_costs_no_older_snapshot(self):
+        runs = []
+        for _ in range(plain.KEEP):
+            self.live()
+            runs.append(self.start("notes"))
+        self.live()
+        with mock.patch.object(self.sh, "term", side_effect=core.DispatchError("no terminal")), mock.patch.object(plain, "free"), self.assertRaises(core.DispatchError):
+            self.start("notes")
+        self.assertTrue(all(Path(r["plain"]["snapshot"]).is_dir() for r in runs))
+
+    def test_the_lead_of_a_folder_may_ask_a_researcher_and_nobody_else(self):
+        lead = self.start("notes")
+        me = {"UML_ROLE": "lead", "UML_RUN": lead["run_id"], "UML_SCOPE": ""}
+        with mock.patch.dict(os.environ, me), mock.patch.object(core, "open_restricted"):
+            run = self.start("notes", role="research", agent="codex")
+            self.assertEqual((run["role"], run["parent"]), ("research", lead["run_id"]))
+            with mock.patch.dict(os.environ, UML_ROLE="research", UML_RUN=self.start("notes", role="research")["run_id"]), self.assertRaises(core.DispatchError):
+                self.start("notes", role="research", agent="codex")
+            for project, role in (("notes", "lead"), ("notes", "worker"), ("toys", "lead"), ("toys", "research")):
+                with self.subTest(project=project, role=role), self.assertRaises(core.DispatchError):
+                    self.start(project, role=role)
+
     def research(self, agent):
         with mock.patch.object(core, "open_restricted") as asked:
             run = self.start("notes", role="research", agent=agent)

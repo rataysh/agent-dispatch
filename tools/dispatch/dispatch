@@ -12,6 +12,7 @@ if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog  # noqa: E402
 import cleanup  # noqa: E402
+import codex_wake  # noqa: E402
 import address  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
@@ -96,6 +97,7 @@ def main(argv=None) -> int:
     s.add_argument("--labels", metavar="FILE", nargs="?", const="", help="the page's own words in the person's language, a JSON file; without a file — the English ones to translate")
     s.add_argument("--new-link", action="store_true", help="a new secret: the old link stops working")
     s.add_argument("--port", type=int)
+    s.add_argument("--json", action="store_true", help="only print what the page shows, as one JSON: waiting, in work, next steps")
     how = s.add_mutually_exclusive_group()
     how.add_argument("--on", dest="power", action="store_const", const="on")
     how.add_argument("--off", dest="power", action="store_const", const="off")
@@ -126,6 +128,8 @@ def main(argv=None) -> int:
             core.require_on(paths)
         if not switch.off(paths.state):
             engine.before(a.cmd)
+            if a.cmd in ("start", "send", "answer", "status", "inbox"):
+                codex_wake.keep(paths)
         if a.cmd == "start":
             if a.request is not None:
                 wishes.require(wishes.load(paths), a.request)
@@ -134,10 +138,12 @@ def main(argv=None) -> int:
             print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}")
             if a.request is not None:
                 print(wishes.close(paths, a.request, "started", r["run_id"]))
+            for line in codex_wake.lines(paths):
+                print(line)
         elif a.cmd == "request":
             print(wishes.command(paths, " ".join(a.text), a.started, next((o for o in ("backlog", "refused", "done") if getattr(a, o)), None)))
         elif a.cmd == "status":
-            print("\n".join(core.cmd_status(sh, paths, a.all)))
+            print("\n".join(core.cmd_status(sh, paths, a.all) + codex_wake.lines(paths)))
         elif a.cmd == "inbox":
             print("\n".join(core.cmd_inbox(paths)))
         elif a.cmd == "answer":
@@ -188,7 +194,7 @@ def main(argv=None) -> int:
         elif a.cmd == "recover":
             print("\n".join(core.cmd_recover(sh, paths)))
         elif a.cmd == "page":
-            print("\n".join(page_words.command(paths, a.network, a.labels, a.new_link, a.port, a.power)))
+            print(page_words.as_json(sh, paths) if a.json else "\n".join(page_words.command(paths, a.network, a.labels, a.new_link, a.port, a.power)))
         elif a.cmd == "note":
             print(page_words.note(paths, a.key, a.drop, title=a.title, about=a.about, link=a.link, advice=a.advice, answer=a.answer))
         elif a.cmd == "next":
@@ -199,6 +205,7 @@ def main(argv=None) -> int:
             print("\n".join(connect.connect(paths, a.folder, a.name, a.own, a.checks)))
         elif a.cmd in ("on", "off"):
             print("\n".join(switch.command(sh, paths, a.cmd == "on")))
+            codex_wake.keep(paths)  # after `on`; switched off, it does nothing
         elif a.cmd == "backlog":
             try:
                 print("\n".join(backlog.summary(sh, core.HUB, a.project)))

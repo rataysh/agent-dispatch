@@ -17,7 +17,7 @@ sparse_extra: []     # folders beyond the standard ones for the sparse copy (roo
 
 **What it is:** <2–3 lines: what type it is, where it lives (site, store), current stage>.
 
-**Done means:** <how a result is proven: tests, a link to the site, APK, a frame>.
+**Done means:** <how a result is proven: tests, a link to the site, a file, a screenshot>.
 
 **Never:** <the project's bans: e.g. touching users' saved data, publishing without the owner>. A site, a store and ads appear for a project only on the owner's word.
 

@@ -228,6 +228,33 @@ class TestLife(PageBase):
         self.assertFalse(first.is_alive())
         self.assertFalse(page_server.running(self.paths))
 
+    def test_new_settings_are_served_at_once_and_not_by_the_previous_server(self):
+        """`page --network on` used to be answered by the server on its way out, and nobody started the next one."""
+        page_server.save(self.paths, {**page_server.settings(self.paths), "port": page_server.free_port()})
+        born = []
+
+        def ensure(paths):
+            if not page_server.running(paths):
+                born.append(threading.Thread(target=page_server.serve, args=(paths, 1, 0.05)))
+                born[-1].start()
+        with mock.patch.object(page_server, "ensure", ensure), mock.patch.object(page_server.time, "sleep", side_effect=page_server.time.sleep):
+            page_words.command(self.paths)
+            page_words.command(self.paths, new_link=True)
+            data = page_server.settings(self.paths)
+            time.sleep(0.6)  # the previous one has had the time to leave
+            self.assertEqual(len(born), 2)
+            self.assertTrue(born[1].is_alive() and page_words.answers(data) and page_server.serves(self.paths, data))
+            self.assertNotIn(data["key"], (live_page.folder(self.paths) / page_server.SERVED).read_text())
+        with mock.patch.object(core, "is_off", return_value=True):
+            [t.join(5) for t in born]
+
+    def test_the_data_of_the_page_as_one_json(self):
+        page_words.steps(self.paths, ["Release the shop"])
+        said = page_words.as_json(self.sh, self.paths)
+        self.assertEqual(json.loads(said)["next"], live_page.view(self.paths, None, time.time())["next"])
+        self.assertIn("Release the shop", said)
+        self.assertNotIn(page_server.settings(self.paths)["key"], said)
+
     def test_a_deleted_state_is_not_made_again(self):
         shutil.rmtree(self.paths.state)
         page_server.ensure(self.paths)

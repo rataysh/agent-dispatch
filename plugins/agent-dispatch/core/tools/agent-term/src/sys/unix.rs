@@ -3,7 +3,7 @@
 use std::fs::{DirBuilder, File, OpenOptions, Permissions};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -24,6 +24,13 @@ pub fn random(into: &mut [u8]) -> io::Result<()> {
 // --- files and sockets only for their owner
 
 pub fn private_folder(path: &Path) -> io::Result<()> {
+    let path: &Path = &path.components().collect::<std::path::PathBuf>(); // "link/" would be looked at behind the link
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        // SAFETY: geteuid only returns a number.
+        if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
+            return Err(io::Error::other(format!("{} is a link, not a folder, or somebody else's", path.display())));
+        }
+    }
     DirBuilder::new().recursive(true).mode(0o700).create(path)?;
     std::fs::set_permissions(path, Permissions::from_mode(0o700))
 }
@@ -109,6 +116,24 @@ pub fn resize(master: &File, rows: u16, cols: u16) {
     unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCSWINSZ as _, &ws) };
 }
 
+/// The line is written for sh. fish and csh read it differently, so there the person's shell only gives PATH and settings, and sh runs the line.
+fn in_shell(shell: &str, command: &str) -> Command {
+    let mut cmd = Command::new(shell);
+    match Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("") {
+        "sh" | "bash" | "zsh" | "dash" | "ksh" => {
+            cmd.args(["-l", "-i", "-c", command]);
+            return cmd;
+        }
+        name @ ("csh" | "tcsh") => cmd.arg0(format!("-{name}")).args(["-i", "-c", THROUGH_SH]), // -l works there only alone; the dash in the name means the same
+        _ => cmd.args(["-l", "-i", "-c", THROUGH_SH]),
+    };
+    cmd.env(LINE, command);
+    cmd
+}
+
+const LINE: &str = "AGENT_TERM_LINE";
+const THROUGH_SH: &str = r#"exec /bin/sh -c 'line=$AGENT_TERM_LINE; unset AGENT_TERM_LINE; eval "$line"'"#;
+
 /// The command in a login shell: PATH and settings are the same as in an ordinary terminal window.
 pub fn spawn(command: &str, cwd: &str, env: &[(&str, &str)], rows: u16, cols: u16) -> io::Result<(File, Child)> {
     let (mut m, mut s) = (0, 0);
@@ -125,8 +150,8 @@ pub fn spawn(command: &str, cwd: &str, env: &[(&str, &str)], rows: u16, cols: u1
     let master = File::from(master);
     resize(&master, rows, cols);
     let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/sh".into());
-    let mut cmd = Command::new(shell);
-    cmd.args(["-l", "-i", "-c", command]).current_dir(cwd).envs(env.iter().copied());
+    let mut cmd = in_shell(&shell, command);
+    cmd.current_dir(cwd).envs(env.iter().copied());
     cmd.stdin(Stdio::from(slave.try_clone()?)).stdout(Stdio::from(slave.try_clone()?)).stderr(Stdio::from(slave));
     // SAFETY: between fork and exec — only calls that are allowed there.
     unsafe {

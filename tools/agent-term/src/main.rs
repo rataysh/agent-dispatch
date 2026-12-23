@@ -61,6 +61,7 @@ fn new_handle() -> Result<String, Fail> {
 }
 
 fn create(worktree: &str, title: &str, command: &str) -> Result<Value, Fail> {
+    let title: String = title.chars().filter(|c| !c.is_control()).collect();
     let cwd = std::fs::canonicalize(worktree.strip_prefix("path:").unwrap_or(worktree)).map_err(fail("no_folder"))?;
     let cwd = cwd.to_str().ok_or(("no_folder", "the path is not UTF-8".to_string()))?.to_string();
     let dir = store::enter()?;
@@ -116,7 +117,7 @@ fn hook() {
         event[k] = full[k].clone();
     }
     let tasks = full["background_tasks"].as_array().into_iter().flatten();
-    event["background_tasks"] = tasks.map(|t| json!({"status": t["status"]})).collect();
+    event["background_tasks"] = tasks.map(|t| json!({"status": t["status"], "type": t["type"], "command": t["command"].is_string()})).collect();
     if store::enter().is_ok() {
         let _ = store::ask(&handle, &json!({"op": "hook", "event": event}));
     }
@@ -138,7 +139,7 @@ fn human_list() {
         println!("No terminals.");
     }
     for t in all {
-        let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+        let s = |v: &Value| v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).collect::<String>();
         let state = if t["agent"].is_object() { s(&t["agent"]["state"]) } else { s(&t["verdict"]) };
         println!("{}  {:<12} {}", s(&t["handle"]), state, s(&t["title"]));
     }

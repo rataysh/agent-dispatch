@@ -203,8 +203,19 @@ class TestConnect(installed.Installed):
             self.assertIn("do not edit folders/notes/deep/b.txt", self.hook("edit-guard", tool, {"file_path": str(notes / "deep/b.txt")}, self.root, env) or "")
         for path in (self.mine / "projects/notes/PROJECT.md", self.mine / "docs/backlog.md", self.root / "notes-2/a.txt"):
             self.assertIsNone(self.hook("edit-guard", "Write", {"file_path": str(path)}, self.root, env), path)
+        for line in (f"echo x > '{notes}/a.txt'", f"cd '{notes}' && sed -i '' s/a/b/ a.txt", f"N={notes}; rm -rf $N/deep", f"sh -c 'cp /etc/hosts {notes}/deep/'",
+                     f"cat <<X >> {notes}/a.txt\nhello\nX", f"mv {notes}/a.txt /tmp/", f"rm -rf {notes}", f"rm -rf {notes.parent}", f"mv {notes} /tmp/x", f"cp /etc/hosts {notes}",
+                     f"cp -t {notes} /etc/hosts", f"sed -Ei s/a/b/ {notes}/a.txt", f"cd {notes} && echo x>a.txt", f"cd {notes} && > a.txt", f"cd {notes} && sed -i '' -e s/a/b/ a.txt", f"dd if=/etc/hosts of={notes}/a.txt", f"chmod -w {notes}/a.txt", f"chmod -R -x {notes}",
+                     f"rm -rf {notes.parent}/*", f"rm -rf {notes}*", f"mv -t /tmp {notes.parent}", f"sh -c 'echo x' > {notes}/a.txt", f"echo x >| {notes}/a.txt", f"rsync -a /tmp/x/ {notes}/"):
+            self.assertIn("do not edit folders/notes/", self.hook("edit-guard", "Bash", {"command": line}, self.root, env) or "", line)
+        for line in (f"cat '{notes}/a.txt' > /dev/null 2>&1", f"cp {notes}/a.txt {self.root}/out.txt", f"echo '> {notes}/a.txt'", f"git -C {notes} status", f"echo x >> {self.mine}/rules.md", f"cd {notes} && ls 2>&1", f"cd {notes} && ls >/dev/null 2>&1",
+                     f"cd {notes} && git status >&2", f"grep '>' {notes}/a.txt", f"cd {notes} && grep -c 'a>b' a.txt", f"cd {notes} && dd if=a.txt of=/tmp/b", f"cd {notes} && chmod +x /tmp/x",
+                     f"cd {notes} && sed -i '' s/a/b/ /tmp/x", f"cd {notes} && sed -n -e 1p a.txt", f"mv /tmp/a {notes.parent}/", f"cd {notes} && ls 2>&-", f"rsync -avt {notes}/ /tmp/x",
+                     f"cp -t /tmp {notes}/a.txt", f"touch -r {notes}/a.txt /tmp/x", "rm -rf /tmp/other/*", f"cat {notes}/a.txt | sh -c 'wc -l' > /tmp/n"):
+            self.assertIsNone(self.hook("edit-guard", "Bash", {"command": line}, self.root, env), line)
         core.write_dispatcher(self.paths, "another")
         self.assertIsNone(self.hook("edit-guard", "Edit", {"file_path": str(notes / "a.txt")}, self.root, env))
+        self.assertIsNone(self.hook("edit-guard", "Bash", {"command": f"rm {notes}/a.txt"}, self.root, env))
 
 
 if __name__ == "__main__":

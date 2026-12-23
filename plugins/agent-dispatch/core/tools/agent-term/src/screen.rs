@@ -158,13 +158,13 @@ pub fn lines(screen: &Screen, limit: usize) -> Vec<String> {
 }
 
 /// Bytes for input. A paste in bracketed paste mode: line breaks do not send the text before Enter,
-/// and control bytes do not escape from the paste. Without Enter — as is: this is how Escape is sent.
+/// and control bytes do not escape from the paste. Without Enter — as is: this is how Escape is sent; a message with Enter never has control bytes.
 pub fn typed(text: &str, enter: bool, bracketed: bool) -> Vec<u8> {
-    if enter && bracketed && !text.is_empty() {
-        let safe: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
-        return format!("\x1b[200~{safe}\x1b[201~").into_bytes();
+    if !enter || text.is_empty() {
+        return text.as_bytes().to_vec();
     }
-    text.as_bytes().to_vec()
+    let safe: String = text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).collect();
+    if bracketed { format!("\x1b[200~{safe}\x1b[201~").into_bytes() } else { safe.into_bytes() }
 }
 
 #[cfg(test)]
@@ -277,5 +277,6 @@ mod tests {
         assert_eq!(typed("a\nb\x1b[201~", true, true), b"\x1b[200~a\nb[201~\x1b[201~");
         assert_eq!(typed("\x1b", false, true), b"\x1b");
         assert_eq!(typed("ls", true, false), b"ls");
+        assert_eq!(typed("l\x1b[A\x03s", true, false), b"l[As");
     }
 }

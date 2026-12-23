@@ -218,8 +218,8 @@ def clone(path: Path, to: Path) -> None:
         raise Refused(f"{path} was changing during the snapshot ({', '.join(list(found)[:3])}): try again")
 
 
-def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
-    """The snapshot before the work; older ones of the same folder are pushed out. What an undo took away stays: it may be the only copy."""
+def take(state: Path, run_id: str, path: Path) -> dict:
+    """The snapshot before the work; prune() pushes out the older ones once the agent has started."""
     before = state / "snapshots" / run_id / "before"
     for lost in (state / "snapshots").glob("*"):  # a start that failed after its snapshot left no run
         if not (state / "runs" / f"{lost.name}.json").exists() and not any(lost.glob("undone-*")):
@@ -230,10 +230,14 @@ def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
     except Refused:
         remove(before.parent)
         raise
+    return {"path": str(path), "snapshot": str(before), "root": root}
+
+
+def prune(runs: list[dict], path: Path) -> None:
+    """The last KEEP snapshots of the folder stay. What an undo took away stays too: it may be the only copy."""
     mine = [r for r in runs if folder_of(r) and real(folder_of(r)) == real(path) and Path(r["plain"]["snapshot"]).is_dir()]
-    for old in mine[:max(0, len(mine) - KEEP + 1)]:
+    for old in mine[:max(0, len(mine) - KEEP)]:
         gone = Path(old["plain"]["snapshot"])
         remove(gone)
         if not any(gone.parent.glob("undone-*")):
             remove(gone.parent)
-    return {"path": str(path), "snapshot": str(before), "root": root}

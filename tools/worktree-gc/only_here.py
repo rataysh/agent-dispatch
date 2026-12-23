@@ -1,6 +1,6 @@
 """Ignored files of a copy that exist nowhere else (recordings, clips, databases, shots): found, then saved.
 
-Skipped: what one command makes again (REMADE, caches named by stacks/<stack>/stack.json), links, and files with the same content at the same
+Skipped: shots of checks (CHECKS), what one command makes again (REMADE, caches named by stacks/<stack>/stack.json), links, and files with the same content at the same
 path of the main checkout. Everything unknown counts as valuable. A file of keys (.env, *.pem) is not carried around: the copy stays until a person decides.
 """
 import filecmp
@@ -13,6 +13,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'stack'), str(Path(__f
 from secret_search import KEY_FILES  # noqa: E402
 import traits  # noqa: E402
 
+CHECKS = ('recordings', 'check')  # shots and builds an agent made only to check its work: `Recordings/check/` at the root of a copy, thrown away with it
 REMADE = {'node_modules', '__pycache__', 'dev-build', '.wrangler', '.DS_Store'}
 
 
@@ -61,6 +62,8 @@ def find(copy, main, ignored, hub=None):
             if not same(path, main / rel):
                 if KEY_FILES.search(rel.as_posix()) and 'site-packages' not in rel.parts:
                     raise Doubt(f'a file of keys that is nowhere else: {rel} — take it or delete it yourself')
+                if tuple(p.lower() for p in rel.parts[:2]) == CHECKS and len(rel.parts) > 2:
+                    continue
                 found.append(rel)
     return found
 

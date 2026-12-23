@@ -51,10 +51,11 @@ The terminals are kept in `~/.local/state/agent-term`; another folder — `AGENT
 
 ## How it works
 
-- **A holder crashed** — one terminal is lost; the next `list` stops its agent and writes to `agent-term.log`.
+- **A holder crashed** — one terminal is lost; the next `list` stops its agent and writes to `agent-term.log` (1 MB, then one older file).
 - **Access** — the folder 0700, the socket 0600, and the holder checks that the caller is the same user.
 - **History** — up to 2000 lines per terminal, old ones are pushed out. `terminal read --limit N` gives it together with the screen, `--screen` — only the screen. A full-screen program keeps the past to itself, so start Claude with `"tui": "default"` in its settings and Codex with `--no-alt-screen`. When the width of the window changes, Claude may print a few lines a second time.
 - **Closing** — a polite signal to the whole process tree, after 5 s a hard one. It does not find what the agent itself detached from itself earlier.
+- **Shell** — the line is written for `sh`. zsh, bash, dash and ksh run it themselves; csh, tcsh, fish and others only give `PATH` and settings, then `sh` runs it.
 - **Environment** — clean: variables of another Claude session do not carry over; `PATH` is assembled by your login shell.
 - **Memory** — ≈ 3 MB per terminal, ≈ 13 MB with full history (measured on macOS), without the agents themselves.
 

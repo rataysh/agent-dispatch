@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -36,6 +37,7 @@ HERE = Path(__file__).resolve().parent
 PORT = 8377
 AT_ONCE = 24  # connections; more are closed at once
 FRESH_SEC = 4  # the terminals are asked no more often, however many tabs are open
+SERVED = "served.json"
 KEYS = {"key": str, "port": int, "network": bool, "on": bool}
 
 
@@ -103,6 +105,16 @@ def running(paths) -> bool:
         except BlockingIOError:
             return True
     return False
+
+
+def mark(data: dict) -> dict:
+    """The settings a server works with, without the secret itself."""
+    return {**data, "key": hashlib.sha256(data["key"].encode()).hexdigest()}
+
+
+def serves(paths, data: dict) -> bool:
+    """The server that answers now has these settings, it is not the previous one on its way out."""
+    return core.read_json(live_page.folder(paths) / SERVED, None) == mark(data)
 
 
 def alive(paths) -> bool:
@@ -238,6 +250,7 @@ def serve(paths, wait: float = 5.0, every: float = 1.0) -> int:
                 trouble.write_text(f"port {data['port']}: {e.strerror or e}\n", encoding="utf-8")
                 return 1
             trouble.unlink(missing_ok=True)
+            core.write_json(live_page.folder(paths) / SERVED, mark(data))
             threading.Thread(target=server.serve_forever, daemon=True).start()
             while data["on"] and alive(paths) and made_of(paths) == was and not (native and not switch.in_claude()):
                 time.sleep(every)

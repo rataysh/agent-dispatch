@@ -1,6 +1,7 @@
 """wrappers.py: a command started by another one is judged by every guard as if it were written directly."""
 from pathlib import Path
 import sys
+import time
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,6 +26,24 @@ class SeenTests(unittest.TestCase):
             with self.subTest(form=form):
                 argvs = [argv for argv, _ in commands(form % "git push -f", "/r")]
                 self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a in argvs), argvs)
+
+    def test_a_command_written_inside_code_is_seen(self):
+        for cmd in ("""python3 -c 'import os; os.system("git push -f")'""", """python3 -c 'import subprocess as s; s.run(["git", "push", "-f"], check=True)'""",
+                    """python3 -Bc "import subprocess; subprocess.check_output('git push -f', shell=True)\"""", """python3.12 -c 'from subprocess import run; run(args=("git", "push", "-f"))'""",
+                    """python3 -c 'import os; os.execvp("git", ["git", "push", "-f"])'""", """env A=1 python -c 'import os; os.system(f"git push -f {1}")'""",
+                    """node -e 'require("child_process").execSync("git push -f")'""", """node -e 'require("child_process").spawnSync("git", ["push", "-f"])'"""):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a, _ in commands(cmd, "/r")), commands(cmd, "/r"))
+        for cmd in ("""python3 -c 'print("git push -f")'""", """python3 -c 'x = ["git", "push"]'""", """python3 tool.py -c 'import os; os.system("ls")'""", """node -e 'console.log("git push")'""",
+                    "python3 -c 'not python at all ('", "python3 -c"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(any(a[:2] == ["git", "push"] for a, _ in commands(cmd, "/r")))
+
+    def test_odd_code_does_not_hang_or_break_the_guard(self):
+        began = time.monotonic()
+        for cmd in ("node -e '" + "exec(\"a\", [" * 20000 + "'", "python3 -c '" + "(" * 5000 + "'", "python3 -c '" + "-" * 50000 + "1'"):
+            commands(cmd, "/r")
+        self.assertLess(time.monotonic() - began, 4)
 
     def test_words_of_an_ordinary_command_are_not_a_command(self):
         for cmd in ("npx jest -c git push", "npx jest -- git push", "npm run lint git push", "npm test -- git push", "yarn lint git push", "npm install git push", "pnpm add git push",

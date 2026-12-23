@@ -17,7 +17,7 @@ HUB = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(HUB / "tools" / "dispatch"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_lines import (  # noqa: E402,F401  the guards take them from here
-    ASSIGN, CUT, HEREDOC, PREFIXES, REDIRECT, SHELLS, commands, linked, no_redirects, strip_heredocs)
+    ASSIGN, CUT, HEREDOC, PREFIXES, Quoted, REDIRECT, SHELLS, commands, linked, no_redirects, strip_heredocs)
 import workshop  # noqa: E402  name and paths of the hub
 
 AGENT_ROLES = ("lead", "worker", "research")
@@ -53,7 +53,7 @@ def deny(hook: str, reason: str) -> None:
 
 
 PROTECTED = ("runs", "settings", "locks", "asks.json", "requests.json", "dispatcher.json", "validation",
-             "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json")  # written only by dispatch
+             "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json", "codex-wake.json")  # written only by dispatch
 NOT_YOURS = ("do not write it: {} in the state folder is written only by dispatch itself (validation — by a verification subagent); "
              "an agent must not give itself consents, runs or a check")
 
@@ -152,6 +152,47 @@ def bash_commands(data: dict) -> list[tuple[list[str], Path]]:
         return []
     cmd = (data.get("tool_input") or {}).get("command")
     return commands(cmd, data.get("cwd") or os.getcwd()) if isinstance(cmd, str) else []
+
+
+WRITERS = ("tee", "sed", "rm", "mv", "cp", "ln", "install", "touch", "chmod", "truncate", "dd", "rsync", "mkdir")
+LAST_ONLY = ("cp", "ln", "install", "rsync")  # the last word is where they write
+
+
+def writes_to(argv: list[str]) -> list[str]:
+    """Paths a simple command writes: > file, and the arguments of WRITERS."""
+    out, args, name, skip = [], [], os.path.basename(argv[0]), False
+    into = False  # the folder is named by -t, the other words are what is taken
+    script = name == "sed"  # its first word is a script, unless -e or -f gave one
+    for i, word in enumerate(argv):
+        if skip:
+            skip = False
+            continue
+        m = None if isinstance(word, Quoted) else re.match(r"[^>]*?>{1,2}([&|]?)(.*)$", word, re.S)
+        if m:
+            if not (m[1] == "&" and re.fullmatch(r"\d+-?|-", m[2])):  # 2>&1 copies a stream, it is not a file
+                out.append(m[2] or (argv[i + 1] if i + 1 < len(argv) else ""))
+            skip = not m[2]
+        elif not i:  # the name of the command; `> file` alone has none
+            continue
+        elif name in ("cp", "mv", "ln", "install") and (t := re.fullmatch(r"(?:-[A-Za-z]*t|--target-directory)(?:=(.*))?", word)):
+            out.append(t[1] or (argv[i + 1] if i + 1 < len(argv) else ""))
+            skip, into = not t[1], True
+        elif name == "touch" and word in ("-r", "-t", "-d"):
+            skip = True
+        elif name == "sed" and re.fullmatch(r"-[A-Za-z]*[ef]|--expression|--file", word):
+            script, skip = False, True
+        elif not word.startswith("-"):
+            args.append(word)
+        elif name == "sed" and word.startswith(("-e", "-f", "--expression=", "--file=")):
+            script = False
+    if name == "dd":
+        return [p for p in out + [a[3:] for a in args if a.startswith("of=")] if p]
+    if name in WRITERS and (name != "sed" or any(re.match(r"-[A-Za-z]*i|--in-place", a) for a in argv[1:])):
+        args = [a for a in args if a]  # sed -i '' of macOS
+        if name == "chmod":  # the mode is not a path; `-w` is a mode too
+            args = [a for a in args if not re.fullmatch(r"[0-7]{3,4}|[ugoa]*[-+=][-+=ugoarwxXst,]*", a)]
+        out += (args if name == "mv" else []) if into else args[-1:] if name in LAST_ONLY else args[1:] if script else args
+    return [p for p in out if p]
 
 
 require_python()

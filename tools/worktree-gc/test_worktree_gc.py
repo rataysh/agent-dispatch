@@ -255,6 +255,23 @@ class RemoveTests(GcBase):
         self.assertEqual((kept / 'studio.sqlite').read_text(), 'database')
         self.assertIn(str(kept), out)
 
+    def test_shots_of_checks_go_with_the_copy_and_nothing_else_does(self):
+        path = self.copy('shots')
+        for rel in ('Recordings/check/a.png', 'Recordings/check/build/app.js', 'Recordings/check.png', 'Recordings/checked/b.png', 'Recordings/film/check/c.png'):
+            (path / rel).parent.mkdir(parents=True, exist_ok=True)
+            (path / rel).write_text(rel)
+        code, out = self.gc('--apply')
+        self.assertEqual((code, path.exists()), (0, False), out)
+        kept = self.state / 'kept/shots'
+        self.assertEqual(sorted(str(p.relative_to(kept)) for p in kept.rglob('*') if p.is_file()), ['Recordings/check.png', 'Recordings/checked/b.png', 'Recordings/film/check/c.png'])
+
+    def test_keys_among_the_shots_still_keep_the_copy(self):
+        path = self.copy('keys')
+        (path / 'Recordings/check').mkdir(parents=True)
+        (path / 'Recordings/check/.env').write_text('A=1')
+        self.gc('--apply')
+        self.assertTrue((path / 'Recordings/check/.env').is_file())
+
     def test_a_name_with_a_line_break_is_not_taken_for_its_neighbour(self):
         path = self.copy('breaks')
         (path / 'Recordings').mkdir()

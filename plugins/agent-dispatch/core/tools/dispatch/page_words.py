@@ -110,6 +110,15 @@ def unwritten(paths) -> list[str]:
 # ---------------------------------------------------------------- dispatch page
 
 
+def as_json(sh, paths) -> str:
+    """The same data the page shows, for another board of the person. The link and its secret are not in it."""
+    try:
+        snap = core.snapshot(sh)
+    except core.DispatchError:
+        snap = None
+    return json.dumps(live_page.view(paths, snap, time.time()), ensure_ascii=False, indent=2)
+
+
 def set_labels(paths, file: str) -> None:
     english = json.loads(live_page.ENGLISH.read_text(encoding="utf-8"))
     try:
@@ -150,7 +159,7 @@ def command(paths, network: str | None = None, labels: str | None = None, new_li
     while time.monotonic() < end:
         page_server.ensure(paths)
         time.sleep(0.5)
-        if answers(data):
+        if (data == was or page_server.serves(paths, data)) and answers(data):  # the previous server may still answer for a second
             break
     else:
         why = live_page.folder(paths) / "trouble.txt"
