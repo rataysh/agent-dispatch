@@ -1,9 +1,13 @@
 """Splits a Bash line into the commands it runs, for the guards. Catches ordinary spellings, not every trick of the shell. Not a hook itself."""
 from __future__ import annotations  # an old Python must load the file: hooklib then says that it is old
 
+import os
 from pathlib import Path
 import re
-import os
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from wrappers import folder_of, inside, manager_of, MANAGERS, RUNNERS  # noqa: E402
 
 # ---------------------------------------------------------------- shell commands
 
@@ -45,6 +49,7 @@ def _subshells(text: str) -> list[str]:
     return found + re.findall(r"`([^`]*)`", text)
 
 
+MAX_DEPTH = 8
 CUT = "\0cut"  # stands where the next command runs whatever became of the previous one
 
 
@@ -99,7 +104,8 @@ def _scan(cmd: str) -> tuple[list[list[str]], list[str]]:
     return cmds, nested
 
 
-VALUED = {"nice": ("-n", "--adjustment"), "caffeinate": ("-t", "-w"), "env": ("-u", "-C", "-S"), "sudo": ("-u", "-g"), "stdbuf": ("-i", "-o", "-e")}
+VALUED = {"nice": ("-n", "--adjustment"), "caffeinate": ("-t", "-w"), "env": ("-u", "-C", "-S"), "sudo": ("-u", "-g"), "stdbuf": ("-i", "-o", "-e"),
+          "time": ("-f", "-o")}
 
 
 def _unwrap(words: list[str]) -> list[str]:
@@ -112,11 +118,10 @@ def _unwrap(words: list[str]) -> list[str]:
             while name in VALUED and words and words[0].startswith("-"):
                 if words.pop(0) in VALUED[name] and words:
                     words.pop(0)
-        elif name in ("timeout", "gtimeout", "xargs"):
+        elif name in ("timeout", "gtimeout"):
             words.pop(0)
             while words and (words[0].startswith("-") or re.fullmatch(r"\d+[smh]?", words[0])):
-                takes_value = name != "xargs" and words.pop(0) in ("-s", "--signal", "-k", "--kill-after")
-                if name == "xargs" or (takes_value and words):
+                if words.pop(0) in ("-s", "--signal", "-k", "--kill-after") and words:
                     words.pop(0)
         else:
             break
@@ -124,15 +129,47 @@ def _unwrap(words: list[str]) -> list[str]:
 
 
 def commands(cmd: str, cwd: str | Path = ".") -> list[tuple[list[str], Path]]:
-    """Every simple command of a Bash line as (argv, working folder); `cd`, `sh -c`, `$(…)` are followed."""
+    """Every simple command of a Bash line as (argv, working folder); `cd`, `sh -c`, `$(…)` are followed, wrappers (npx -c, find -exec…) are opened."""
     return [c for c in linked(cmd, cwd) if c[0] != [CUT]]
+
+
+def _run(words: list[str], here: Path, depth: int) -> list[tuple[list[str], Path]]:
+    """One simple command and everything it starts itself."""
+    argv, out = _unwrap(words), []
+    if not argv or depth > MAX_DEPTH:
+        return out
+    name = os.path.basename(argv[0])
+    if name in SHELLS:
+        flag = next((i for i, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c", a)), None)
+        if flag and flag + 1 < len(argv):
+            out += linked(argv[flag + 1], here, depth + 1)
+        else:
+            out.append((argv, here))
+        for i, word in enumerate(argv):  # bash <<< 'command'
+            if word.startswith("<<<"):
+                out += linked(word[3:] or " ".join(argv[i + 1:i + 2]), here, depth + 1)
+        return out
+    if name == "eval":
+        return linked(" ".join(argv[1:]), here, depth + 1)
+    if name != "xargs":  # xargs is only a prefix, its redirects belong to the command
+        out.append((argv, here))
+        argv = no_redirects(argv) or argv
+    started, lines = inside(argv)
+    where = folder_of(argv, here)
+    for inner in started:
+        out += _run(inner, where, depth + 1)
+    for line in lines:
+        out += linked(line, where, depth + 1)
+    if (started or lines) and manager_of(argv[0]) not in (*MANAGERS, *RUNNERS):
+        out.append(([CUT], here))  # find, script and others may end well whatever became of the command
+    return out
 
 
 def linked(cmd: str, cwd: str | Path = ".", depth: int = 0) -> list[tuple[list[str], Path]]:
     """commands() with ([CUT], folder) between those that `&&` does not join."""
     out, here = [], Path(cwd)
     before = here
-    if depth > 4:
+    if depth > MAX_DEPTH:
         return out
     simple, nested = _scan(strip_heredocs(cmd))
     for body in nested:
@@ -148,19 +185,8 @@ def linked(cmd: str, cwd: str | Path = ".", depth: int = 0) -> list[tuple[list[s
                 here, before = before, here
             elif not to.startswith("~"):  # ~nosuch: cd fails, the folder stays
                 here, before = here / to, here
-        elif name in SHELLS:
-            flag = next((i for i, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c", a)), None)
-            if flag and flag + 1 < len(argv):
-                out += linked(argv[flag + 1], here, depth + 1)
-            else:
-                out.append((argv, here))
-            for i, word in enumerate(argv):  # bash <<< 'command'
-                if word.startswith("<<<"):
-                    out += linked(word[3:] or " ".join(argv[i + 1:i + 2]), here, depth + 1)
-        elif name == "eval":
-            out += linked(" ".join(argv[1:]), here, depth + 1)
         else:
-            out.append((argv, here))
+            out += _run(argv, here, depth)
     return out
 
 

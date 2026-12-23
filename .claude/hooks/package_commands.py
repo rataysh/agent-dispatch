@@ -6,16 +6,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_lines import commands, no_redirects  # noqa: E402
-
-ALIASES = {"firebase-tools": "firebase", "netlify-cli": "netlify"}  # npm package → its command
-RUNNERS = ("npx", "bunx", "pnpx")
-MANAGERS = ("npm", "pnpm", "yarn", "bun")
-
-
-def tool_name(word: str) -> str:
-    name = os.path.basename(word).split("@")[0]
-    return ALIASES.get(name, name)
-
+from wrappers import (  # noqa: E402
+    CHECKERS, CHECKS, EXEC, MANAGERS, OPENED, RUN, RUNNERS, SAFE, call_lines, head, manager_of, options_of, tool_name)
 
 # A package manager's command. The rule is turned over: a word of sending stops it unless the command is on the short list of safe ones, because
 # all the ways to write a sending cannot be listed. A false stop is cheaper than a miss. What does not have such a word is not looked at.
@@ -23,21 +15,6 @@ SENDS = re.compile(r"publish|deploy|release", re.I)
 SENDS_TOO = ("deprecate", "undeprecate", "dist-tag", "dist-tags")
 NPM_WHOLE = ("publish", "unpublish", *SENDS_TOO)  # npm takes a shortened command: npm publ
 TAG_READS = ("ls", "list")
-# commands after which such a word is only a name: reading, installing, the package's own files
-SAFE = {"install", "i", "add", "ci", "remove", "uninstall", "rm", "ls", "list", "ll", "view", "info", "show", "outdated", "update", "up", "upgrade", "why",
-        "explain", "audit", "search", "help", "docs", "pack", "version", "pkg"}
-# scripts and tools of ordinary work: such a word among their arguments is a file, a filter or a mode
-CHECKS = {"test", "t", "tst", "lint", "format", "typecheck", "check"}
-CHECKERS = {"eslint", "prettier", "stylelint", "biome", "tsc", "vitest", "jest", "mocha", "playwright"}
-RUN = {"run", "run-script", "rum", "urn"}
-EXEC = {"exec", "x", "dlx"}
-# Options before the command: with a value, without one. Any other `--option` may take the next word or not, then the command is not known;
-# `--option=value` is always one word. The same letter means different things in different programs.
-OPTIONS = {"npm": ({"--prefix", "-C", "-w", "--workspace", "--registry"}, {"-s", "--silent", "--if-present", "-ws", "--workspaces", "-y", "--yes", "--dry-run", "--help", "-h"}),
-           "pnpm": ({"-C", "--dir", "--filter", "-F"}, {"-r", "--recursive", "-w", "--workspace-root", "-s", "--silent", "--if-present", "--help", "-h"}),
-           "yarn": ({"--cwd"}, {"-s", "--silent", "--help", "-h"}),
-           "bun": ({"--cwd", "--filter", "-F"}, {"--silent", "--bun", "--if-present", "--help", "-h"}),
-           "npx": ({"-p", "--package", "--prefix", "-w", "--workspace"}, {"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--bun"})}
 NOT_KNOWN = "?"
 READERS = {"cat", "head", "tail", "less", "bat", "grep", "egrep", "rg", "sed", "awk", "wc", "nl", "ls", "diff", "git", "stat", "file", "chmod"}
 # Programs of the system in the line of npx -c '…': npx adds nothing to them, so they are judged as outside of it
@@ -46,30 +23,9 @@ OF_THE_SYSTEM = READERS | {"cd", "pushd", "echo", "printf", "true", "false", "pw
 INTERPRETER = re.compile(r"(python|node|deno|bun|ruby|perl|php|osascript)[\d.]*$")
 
 
-def manager_of(word: str) -> str:
-    """npm, pnpm, yarn, bun, npx… by the name of the program: npm@10, yarnpkg, NPM on a disk without case."""
-    name = tool_name(word).lower()
-    return {"yarnpkg": "yarn", "pn": "pnpm"}.get(name, name)
-
-
-def unwrapped(argv: list[str]) -> list[str]:
-    """corepack pnpm@9 publish, node …/npm-cli.js publish → the manager's own command."""
-    name = os.path.basename(argv[0])
-    if name == "corepack":
-        at = next((i for i, a in enumerate(argv) if i and manager_of(a) in (*MANAGERS, *RUNNERS)), None)
-        return argv[at:] if at else argv
-    if name == "node":
-        for i, a in enumerate(argv[1:], 1):
-            if found := re.fullmatch(r"(npm|npx)-cli\.js|(pnpm|pnpx|yarn)(?:-[\d.]+)?\.[cm]?js", os.path.basename(a)):
-                return [found[1] or found[2], *argv[i + 1:]]
-            if not a.startswith("-"):
-                break
-    return argv
-
-
 def next_word(words: list[str], name: str) -> tuple[str, list[str], bool]:
     """(the first word that is not an option or its value, what follows it, is it certain)."""
-    valued, plain = OPTIONS["npx" if name in RUNNERS else name]
+    valued, plain = options_of(name)
     sure, i = True, 0
     while i < len(words):
         a = words[i]
@@ -90,7 +46,7 @@ def next_word(words: list[str], name: str) -> tuple[str, list[str], bool]:
 
 def without_places(words: list[str], name: str) -> list[str]:
     """Without the values of known options: a folder called release sends nothing."""
-    valued = OPTIONS["npx" if name in RUNNERS else name][0]
+    valued = options_of(name)[0]
     own = words[:words.index("--")] if "--" in words else words
     kept = [a for i, a in enumerate(own) if not (i and own[i - 1] in valued) and a.partition("=")[0] not in valued]
     return kept + words[len(own):]
@@ -103,12 +59,8 @@ def switched_on(words: list[str], flag: str, name: str) -> bool:
     if len(said) != 1 or own[said[0]] != flag:
         return False
     before, after = own[:said[0]][-1:], own[said[0] + 1:][:1]
-    return (not before or not before[0].startswith("-") or "=" in before[0] or before[0] in OPTIONS[name][1]) \
+    return (not before or not before[0].startswith("-") or "=" in before[0] or before[0] in options_of(name)[1]) \
         and (not after or not re.search(r"^(false|null|no|0|off)$|[$`]", after[0], re.I))
-
-
-def head(script: str) -> str:
-    return re.split(r"[:._-]", script)[0].lower()
 
 
 def script_of(argv: list[str]) -> str:
@@ -125,34 +77,14 @@ def script_of(argv: list[str]) -> str:
     return first if sure and name != "npm" and first not in SAFE | EXEC | {"publish", "unpublish"} else ""
 
 
-def call_lines(words: list[str], name: str) -> tuple[list[str], list[str]]:
-    """(the shell lines given to exec itself: -c '…', --call='…'; the other words). After the tool the same letter is the tool's own option; npm takes its options anywhere."""
-    lines, others, i = [], [], 0
-    while i < len(words):
-        flag, eq, value = words[i].partition("=")
-        if words[i] == "--" or name != "npm" and not words[i].startswith("-") and not (i and words[i - 1] in OPTIONS["npx" if name in RUNNERS else name][0]):
-            break
-        if flag == "-c" or len(flag) > 4 and "--call".startswith(flag):  # npm takes a shortened option: --cal
-            lines.append(value if eq else "".join(words[i + 1:i + 2]))
-            i += 1 if eq else 2
-        else:
-            others.append(words[i])
-            i += 1
-    return lines, others + words[i:]
-
-
 def line_out(line: str, judged) -> bool:
     """Does the line of npx -c '…' run a tool of a package that may send something out: `lerna publish` there is `npx lerna publish`. Commands of
-    package managers, interpreters and closed tools in it are judged apart: publish_commands.shell_lines()."""
+    package managers, interpreters and closed tools in it are judged apart, and so is what a wrapper starts: shell_lines.commands() opens it."""
     for argv, _ in commands(line):
         argv = no_redirects(argv)
-        runs = [argv]
-        if argv and os.path.basename(argv[0]) == "find":
-            runs = [argv[i + 1:] for i, a in enumerate(argv) if a in ("-exec", "-execdir", "-ok", "-okdir")]
-        for run in filter(None, runs):
-            name = os.path.basename(run[0])
-            if not (name in OF_THE_SYSTEM or INTERPRETER.match(name) or manager_of(name) in (*MANAGERS, *RUNNERS)) and npm_out(["npx", "--", *run], judged):
-                return True
+        name = os.path.basename(argv[0]) if argv else "cd"
+        if not (name in OF_THE_SYSTEM or name in OPENED or INTERPRETER.match(name) or manager_of(name) in (*MANAGERS, *RUNNERS)) and npm_out(["npx", "--", *argv], judged):
+            return True
     return False
 
 

@@ -47,7 +47,8 @@ class GitBehindGuardTests(HookCase):
                     "git pull | tail -1 && git commit -m x", "git pull && git switch main && git commit -m x", "git -C ../other pull && git commit -m x",
                     "cd ../other && git pull && git commit -m a; cd '../my copy'; git commit -m x", "cat <<<ok\ngit commit -m x",
                     "cd ~nosuch || git commit -m x", "cd ~- ; git commit -m x", "cd ../other; cd -; git commit -m x", "git commit -m --dry-run",
-                    "git commit -am --dry-run", "git commit -m x -- --dry-run"):
+                    "git commit -am --dry-run", "git commit -m x -- --dry-run",
+                    "npx -c 'git commit -m x'", "npm exec -- git commit -m x", "find . -exec git pull \\; && git commit -m x"):
             with self.subTest(cmd=cmd):
                 self.assertIn("main is 1 commit(s) behind origin/main", self.ask(cmd) or "")
 
@@ -69,7 +70,7 @@ class GitBehindGuardTests(HookCase):
 
     def test_catching_up_in_the_same_line_passes(self):
         self.someone_pushes()
-        for cmd in ("git pull --rebase && git commit -m x", "git pull --rebase --autostash && git add -A && git commit -m x",
+        for cmd in ("git pull --rebase && git commit -m x", "git pull --rebase && npx -c 'git commit -m x'", "git pull --rebase --autostash && git add -A && git commit -m x",
                     "git pull --rebase &&\ngit commit -m x", "mkdir -p s; git pull --rebase && cd s && git commit -m x",
                     "git pull --rebase > /dev/null && git commit -m x", "git status; git pull --rebase 2>&1 && git commit -m \"$(cat <<'EOF'\nfix\nEOF\n)\"; git log"):
             (self.mine / "s").mkdir(exist_ok=True)

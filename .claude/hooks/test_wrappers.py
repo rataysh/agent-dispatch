@@ -1,0 +1,70 @@
+"""wrappers.py: a command started by another one is judged by every guard as if it were written directly."""
+from pathlib import Path
+import sys
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from hook_testkit import HookCase, side_by_side  # noqa: E402
+from hooklib import commands  # noqa: E402
+
+# %s — the command
+LINES = ("npx -c '%s'", "npx --call='%s'", "npx --call '%s'", "npx --cal='%s'", "npx -y -p x -c '%s'", "npm exec -c '%s'", "npm exec --call '%s'", "npm x --call='%s'", "npm --call='%s' exec",
+         "npx npm@10 exec -c '%s'", "corepack pnpm exec -c '%s'", "node /opt/npm-cli.js exec -c '%s'", "NPX -c '%s'", "npx -c 'cd lib; %s'", "npx -c \"sh -c '%s'\"", "npx -c \"npx -c '%s'\"",
+         "sh -c \"npx -c '%s'\"", "echo \"$(npx -c '%s')\"", "script -qc '%s' /dev/null", "parallel '%s' ::: 1", "parallel ::: '%s'", "find . -exec npx -c '%s' ;", "npx concurrently 'x y' '%s'",
+         "git rebase -x '%s' main", "git -C . rebase --exec='%s' main", "git submodule foreach '%s'", "npx cross-env-shell '%s'")
+WORDS = ("npx %s", "npx -y %s", "npx --foo 3 %s", "npm exec -- %s", "npm --prefix lib exec -- %s", "pnpm exec %s", "pnpm -r exec %s", "pnpm %s", "yarn exec %s", "yarn workspace lib exec %s", "bun x %s",
+         "xargs %s", "xargs -0 %s", "xargs -I {} %s", "xargs -0n1 -P4 %s", "find . -name x -exec %s \\;", "find . -execdir sh -c '%s' \\;", "script -q log %s", "arch -x86_64 %s", "setsid -w %s",
+         "parallel -j 2 %s ::: 1", "npx cross-env A=1 %s", "npx dotenv -e .env -- %s", "dotenv -e .env %s", "npx dotenvx run -- %s", "time -p %s", "git bisect run %s", "arch -x86_64 xargs env A=1 %s")
+
+
+class SeenTests(unittest.TestCase):
+    def test_a_command_inside_a_wrapper_is_seen(self):
+        for form in (*LINES, *WORDS):
+            with self.subTest(form=form):
+                argvs = [argv for argv, _ in commands(form % "git push -f", "/r")]
+                self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a in argvs), argvs)
+
+    def test_words_of_an_ordinary_command_are_not_a_command(self):
+        for cmd in ("npx jest -c git push", "npx jest -- git push", "npm run lint git push", "npm test -- git push", "yarn lint git push", "npm install git push", "pnpm add git push",
+                    "find . -name git -exec grep push {} +", "npx prettier --check git push", "npx -c 'echo git push'", "xargs grep git push", "xargs -I git grep push", "script git push", "git log --grep 'git push'"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(any(a[:2] == ["git", "push"] for a, _ in commands(cmd, "/r")), commands(cmd, "/r"))
+
+    def test_the_folder_of_the_manager_is_followed(self):
+        for cmd in ("pnpm -C a exec git status", "pnpm --dir=a exec git status", "yarn --cwd a exec git status", "npx -c 'cd a && git status'"):
+            self.assertIn((["git", "status"], Path("/r/a")), commands(cmd, "/r"), cmd)
+
+
+class EveryGuard(HookCase):
+    def denied(self, hook, command, forms, **kw):
+        self.hook = hook
+        for form, said in zip(forms, side_by_side(lambda f: self.bash(f % command, **kw), forms)):
+            with self.subTest(hook=hook, form=form):
+                self.assertIn(f"[{hook[:-3]}]", said or "")
+
+    some = ("npx -c '%s'", "npm exec --call='%s'", "find . -exec %s \\;", "xargs -0 %s", "npx dotenv -- %s")
+
+    def test_git_guard(self):
+        self.denied("git-guard.py", "git push --force", (*LINES[:4], *self.some))
+        self.denied("git-guard.py", "git commit --no-verify -m x", self.some)
+        self.denied("git-guard.py", "git push", self.some, UML_PLAIN="/x")
+        self.denied("git-guard.py", "gh pr merge 1", self.some, UML_PLAIN="/x")
+        self.denied("git-guard.py", "GIT_DIR=/r/.git git commit -m x", ("npx -c '%s'", "sh -c '%s'"))
+        for cmd in ("npx -c 'git status'", "npx -c 'git push origin wt/x'", "npx -c 'eslint .'", "find . -exec git log {} \\;"):
+            self.assertIsNone(self.bash(cmd), cmd)
+        self.assertIsNone(self.bash("npx -c 'git push -f'", role=None))
+
+    def test_dispatch_guard(self):
+        self.denied("dispatch-guard.py", "cp a " + str(self.state / "runs/r1.json"), self.some)
+        self.denied("dispatch-guard.py", "UML_ROLE= tools/dispatch/dispatch list", ("npx -c '%s'",))
+
+    def test_launch_guard(self):
+        self.denied("subagent-model-guard.py", "claude -p hi", self.some)
+        self.denied("subagent-model-guard.py", "npx @openai/codex@latest exec hi", ("%s", "agent-term terminal create --command '%s'"))
+        self.denied("subagent-model-guard.py", "npx -y @anthropic-ai/claude-code -p hi", ("%s",))
+        for cmd in ("npx @openai/codex --version", "npx -c 'claude mcp list'", "npx jest -c claude", "npm install claude", "command -v claude"):
+            self.assertIsNone(self.bash(cmd), cmd)
+
+
+if __name__ == "__main__":
+    unittest.main()

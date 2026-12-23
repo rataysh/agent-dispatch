@@ -10,6 +10,7 @@ no keys and caches in git" was only prose. Denied:
   from origin/main;
 - the same through ``--config-env`` and the variables ``GIT_CONFIG…``, ``GIT_DIR``, ``GIT_WORK_TREE``;
 - ``git commit`` of Library/, Temp/, node_modules/, files of keys (tools/dispatch/secret_search.py), or of conflict markers.
+What npx -c, find -exec, xargs, git rebase -x… start is judged the same way (wrappers.py).
 A run whose project lives in another repository (UML_REPO) commits only there. It pushes nothing, its own ``wt/…`` branch neither: a push is
 before the search for secrets, and only ``dispatch merge`` sends after it. The same for an ordinary folder (UML_PLAIN), whatever remotes it
 has. ``gh`` for both does not touch pull requests, releases and settings.
@@ -34,7 +35,7 @@ REMOTE = re.compile(r"^(origin(/.*)?|.*@\{(u|upstream)\}|FETCH_HEAD)$")
 FORBIDDEN = re.compile(rf"(^|/)(Library|Temp|node_modules)/|{KEY_FILES.pattern}")
 # a pull, a rebase and a real merge write over a file git ignores
 CATCH_UP = "bring the server's commits in (first move away local files that git ignores and the server has: `git status --ignored`)"
-GIT_ENV = re.compile(r"(?:^|[\s;&|(])GIT_(?:CONFIG\w*|DIR|WORK_TREE)=")  # settings and folders of git past its flags
+GIT_ENV = re.compile(r"(?:^|[\s;&|('\"])GIT_(?:CONFIG\w*|DIR|WORK_TREE)=")  # settings and folders of git past its flags
 MARKER = re.compile(r"^\+(<{7}|>{7}) ", re.M)
 SOURCE = re.compile(r"remote\.origin\.(?:(?:push)?url|fetch)(?:=|$)|url\..*\.(?:push)?insteadof(?:=|$)", re.I)  # where origin leads
 COMMIT_VALUE = "mFCct"  # short flags of `git commit` that take a value
@@ -150,27 +151,18 @@ def gh_problem(args: list[str], guest: bool = False) -> str | None:
     return f"`gh {group} {verb}` is closed: only `dispatch merge` merges into main, the rest changes the repository past the checks"
 
 
-def hidden_commands(sub: str, args: list[str]) -> list[str]:
-    """Commands that git itself would run: every rebase --exec, submodule foreach, bisect run."""
-    if sub == "rebase":
-        found = [(i, m[1] or m[2]) for i, a in enumerate(args) if (m := re.fullmatch(r"--exec(?:=(.*))?|-[a-z]*x(.*)", a, re.S))]
-        return [own or " ".join(args[i + 1:i + 2]) for i, own in found]
-    lead = {"submodule": "foreach", "bisect": "run"}.get(sub)
-    return [" ".join(a for a in args[args.index(lead) + 1:] if a != "--recursive")] if lead in args else []
-
-
 def sends(sub: str, args: list[str]) -> bool:
     return sub in ("push", "send-pack", "http-push") or (sub in ("subtree", "lfs") and "push" in args)
 
 
-def foreign_call(argv: list[str], sub: str, args: list[str], data: dict) -> str | None:
+def foreign_call(argv: list[str], sub: str, args: list[str]) -> str | None:
     """Ways around the names of commands. Catches slips; a determined agent is stopped only by the rules of the server."""
     before = argv[1:len(argv) - len(args) - 1]
     if any(re.match(r"(?:--config-env=)?alias\.", a, re.I) for a in (*before, *(args if sub == "config" else []))):
         return "git aliases hide what runs: write the whole command"
     if sub in WRITES and any(a.startswith(("--git-dir", "--work-tree")) for a in before):
         return "name the repository with `git -C <folder>`: with --git-dir it is not clear where the commit goes"
-    return next(filter(None, (decide({**data, "tool_input": {"command": c}}) for c in hidden_commands(sub, args) if c)), None)
+    return None
 
 
 def foreign_problem(sub: str, args: list[str], repo: Path, env) -> str | None:
@@ -241,7 +233,7 @@ def decide(data: dict) -> str | None:
             return why
         if apart and sends(sub, args):
             return NO_PUSH[apart]
-        if apart and (why := foreign_call(argv, sub, args, data)) or apart == "UML_REPO" and (why := foreign_problem(sub, args, repo, os.environ)):
+        if apart and (why := foreign_call(argv, sub, args)) or apart == "UML_REPO" and (why := foreign_problem(sub, args, repo, os.environ)):
             return why
         if sub == "reset" and "--hard" in flags and any(REMOTE.match(a) for a in flags):
             return f"`reset --hard origin` erases commits and changes: {CATCH_UP}, or a separate `git revert`"

@@ -10,7 +10,7 @@ format — tools/dispatch/README.md). This hook only knows how to recognise a co
   command: closed in any chat (the tool — for roles). A request inside a script file is not seen here;
 - a known deploy tool (DEPLOYERS) that no project described, and a command of npm, pnpm, yarn, bun or npx with publish, deploy or release in it,
   a script's name included, unless it is on the short list of safe ones — closed for roles. When it is not clear what runs — closed too.
-  Any other way out (cargo publish, docker push, make deploy, a script with another name) is not recognised: this is a guard against a mistake
+  A word given to an ordinary command (jest -c vercel) is not a tool. Any other way out (cargo publish, docker push, make deploy, a script with another name) is not recognised: this is a guard against a mistake
 Descriptions are read from origin/main: a branch cannot weaken them. A damaged one, or no origin/main, closes every command of a
 role except reading, git and unittest, so that it can be repaired; ``never`` of the undamaged ones still holds in any chat.
 The dispatcher chat: only from the copy of the run that has the approval (within 24 h) — a "go" for one project does not
@@ -26,7 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402  puts tools/dispatch on the path
 import places  # noqa: E402
 from package_commands import MANAGERS, NOT_KNOWN, RUNNERS  # noqa: E402
-from publish_commands import READERS, goes_past, shell_lines, way_of  # noqa: E402
+from publish_commands import READERS, channel, goes_past  # noqa: E402
 
 REPAIR = (READERS | {"cd", "pushd", "echo", "printf", "true", "false", "pwd", "dispatch", "sort", "uniq", "cut", "tr", "jq", "test", "[", "[[",
                      "for", "do", "done", "fi", "exit", "sleep", "date", "which", "basename", "dirname", "mkdir", "export"}) - {"chmod"}  # works while damaged
@@ -143,7 +143,7 @@ def closed_for(data: dict) -> bool:
 
 def decide(data: dict) -> str | None:
     data = hooklib.with_values(data)
-    found = [c for argv, cwd in hooklib.bash_commands(data) for c in shell_lines(argv, cwd)]
+    found = hooklib.bash_commands(data)
     if not found:
         return None
     import targets
@@ -162,7 +162,7 @@ def decide(data: dict) -> str | None:
     book = targets.current()
     if why := past(book.never):
         return why
-    ways = [(w, cwd) for argv, cwd in found if (w := way_of(argv, cwd, book))]
+    ways = [(w, cwd) for argv, cwd in found if (w := channel(argv, cwd, book))]
     if not ways:
         return None
     try:

@@ -7,7 +7,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402
-from package_commands import INTERPRETER, MANAGERS, READERS, RUNNERS, call_lines, manager_of, npm_out, script_of, tool_name, unwrapped  # noqa: E402
+from package_commands import INTERPRETER, READERS, npm_out, script_of  # noqa: E402
+from wrappers import CHECKERS, MANAGERS, OPENED, OPTIONS, RUN, RUNNERS, inside, manager_of, starts, tool_name, unwrapped  # noqa: E402
 
 SAFE_FLAGS = {"--version", "-v", "--help", "-h", "--dry-run"}
 DEPLOYERS = ("wrangler", "vercel", "netlify", "firebase")  # closed even when no project describes them
@@ -16,7 +17,6 @@ VERCEL_VALUE = {"--cwd", "--token", "-t", "--scope", "-S", "--team", "-T", "--lo
 VERCEL_WORK = {"dev", "build", "env", "login", "logout", "whoami", "ls", "list", "inspect", "logs", "link", "pull", "init", "help", "domains",
                "dns", "certs", "teams", "switch", "project", "projects", "git", "open", "bisect", "telemetry"}  # any other word deploys
 FIREBASE_LOOK = (":list", ":open", ":get")
-WRAPPERS = {"arch", "setsid", "xargs", "script", "find", "parallel"}
 NOT_RUN = {"install", "i", "add", "ci", "ls", "list", "view", "info", "show", "outdated", "update", "up", "why", "explain",
            "remove", "uninstall", "rm", "audit"}  # npm install wrangler — a package name, not a run
 
@@ -89,22 +89,31 @@ def deploys(tool: str, rest: list[str]) -> bool:
     return bool(DEPLOYS & set(rest))
 
 
+def npm_scripts(argv: list[str]) -> list[int]:
+    """Where the name of the script stands in npm run …"""
+    runs = [i + 2 for i in starts(argv[1:], *OPTIONS["npm"]) if argv[i + 1] in RUN]
+    return [i + at for i in runs for at in starts(argv[i:], *OPTIONS["npm"])]
+
+
 def tool_call(argv: list[str], tool: str) -> list[str] | None:
-    """Words after the tool, however it is started: npx with any flags, npm exec, node …/tool.js; None — not this tool."""
+    """Words after the tool this command starts; None — not this tool. What npx, npm exec, find -exec… start is a command of its own (wrappers.py) and
+    comes here apart. Here is the rest: a script of npm with the tool's name, and a tool named after a program nobody knows — npx some-launcher vercel
+    --prod — if a word of sending follows. After a checker (jest -c vercel) such a word is only an argument."""
     name = os.path.basename(argv[0])
     if tool_name(name) == tool:
-        return argv[1:]
+        return [a for a in argv[1:] if a != "--"]
     if name == "node":
-        at = next((i for i, a in enumerate(argv) if a.endswith((f"{tool}.js", f"/{tool}"))), None)
-    elif name in RUNNERS or name in MANAGERS:
-        at = next((i for i, a in enumerate(argv) if i and tool_name(a) == tool), None)
-        if at and name in MANAGERS and NOT_RUN & set(argv[1:at]):
-            return None
-        while at and argv[at + 1:at + 2] == [tool]:  # npx -p tool tool deploy
-            at += 1
-    else:
+        at = next((i for i in starts(argv[1:]) if argv[i + 1].endswith((f"{tool}.js", f"/{tool}"))), None)
+        return None if at is None else argv[at + 2:]
+    if name not in RUNNERS and name not in MANAGERS:
         return None
-    return None if at is None else [a for a in argv[at + 1:] if a != "--"]
+    at = next((i for i, a in enumerate(argv) if i and tool_name(a) == tool), None)
+    if not at or name in MANAGERS and NOT_RUN & set(argv[1:at]):
+        return None
+    rest = [a for a in argv[at + 1:] if a != "--"]
+    if name == "npm" and at in npm_scripts(argv):
+        return rest
+    return rest if DEPLOYS & set(rest) and not any(c and c[0] in CHECKERS for c in inside(argv)[0]) else None
 
 
 def closed_tool(argv: list[str], book) -> str | None:
@@ -131,6 +140,8 @@ def closed_tool(argv: list[str], book) -> str | None:
 def script_place(rules, argv: list[str], words: list[str], cwd: Path) -> str | None:
     """The place whose script this is. The first script of the line counts: python3 a.py b.py runs a.py."""
     name = os.path.basename(argv[0])
+    if tool_name(name) in CHECKERS:  # eslint deploy.mjs reads the script
+        return None
     if "-m" in argv[:4] and argv.index("-m") + 1 < len(argv):
         i = argv.index("-m") + 1  # python3 -m play_upload
         argv = [argv[0], argv[i].rsplit(".", 1)[-1] + ".py", *argv[i + 1:]]
@@ -157,7 +168,7 @@ def channel(argv: list[str], cwd: Path, book) -> str | None:
     argv = unwrapped(hooklib.no_redirects(argv) or argv)
     name = os.path.basename(argv[0])
     name = manager_of(name) if manager_of(name) in (*MANAGERS, *RUNNERS) else name
-    if name in READERS:
+    if name in READERS or name in OPENED:  # what find, script… start comes here as a command of its own
         return None
     words = [a for a in argv[1:] if not a.startswith("-")]
     if tool := closed_tool(argv, book):
@@ -178,30 +189,3 @@ def channel(argv: list[str], cwd: Path, book) -> str | None:
     if name == "node" and (run := script_of(argv)):
         return next((p for p, r in npm if r["npm"] == run), None) or closed_npm(argv, book)
     return script_place(rules, argv, words, cwd)
-
-
-def shell_lines(argv: list[str], cwd: Path, depth: int = 0) -> list[tuple[list[str], Path]]:
-    """The command itself and what the line inside npx -c '…', npm exec --call '…' runs, however deep."""
-    out = [(argv, cwd)]
-    if depth > 4:
-        return out
-    for i in range(len(argv)) if os.path.basename(argv[0]) in WRAPPERS else (0,):
-        own = unwrapped(argv[i:])
-        if manager_of(own[0]) in (*RUNNERS, *MANAGERS):  # npm: its options are taken from anywhere, so nothing is missed in npx npm exec -c '…'
-            lines = [line for line in call_lines([a for a in own[1:] if a != "--"], "npm")[0] if " " in line]
-            lines += [line for line in call_lines(own[1:], manager_of(own[0]))[0] if " " not in line]  # a single word may be the tool's own: jest -c vercel
-            out += [c for line in lines for argv, where in hooklib.commands(line, cwd) for c in shell_lines(argv, where, depth + 1)]
-            break
-    return out
-
-
-def way_of(argv: list[str], cwd: Path, book) -> str | None:
-    """channel(), also behind script, xargs, find -exec…"""
-    name = os.path.basename(argv[0])
-    if name == "find":
-        runs = [argv[i + 1:] for i, a in enumerate(argv) if a in ("-exec", "-execdir", "-ok", "-okdir")]
-        runs = [r[:next((i for i, a in enumerate(r) if a in (";", "+")), len(r))] for r in runs]
-        argv = ["find", *(a for r in runs if r and os.path.basename(r[0]) not in READERS for a in r)]
-    wrapped = name in WRAPPERS
-    starts = range(len(argv)) if wrapped else (0,)
-    return next((w for i in starts if not argv[i].startswith("-") and (w := channel(argv[i:], cwd, book))), None)
