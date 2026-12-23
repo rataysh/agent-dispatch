@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "testdata")]
 import cleanup  # noqa: E402
 import dispatch_core as core  # noqa: E402
+import engine  # noqa: E402
 import foreign  # noqa: E402
 import installed  # noqa: E402
 import plain  # noqa: E402
@@ -72,6 +73,31 @@ class TestPlain(installed.Installed):
         with self.assertRaisesRegex(core.DispatchError, "failed"):
             core.cmd_merge(self.sh, self.paths, run["run_id"])
 
+    def test_a_codex_lead_is_told_one_thing_and_the_dispatcher_accepts(self):
+        """Its sandbox cannot write the run's state: it neither commits nor merges, and does not say that there is nothing to accept."""
+        foreign.write(self.root, {"codex/config.toml": f'[projects."{self.notes}"]\ntrust_level = "trusted"\n'})
+        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.root / "codex")}):
+            run = self.start("notes", agent="codex")
+        brief = Path(run["brief"]).read_text()
+        ours = brief.split("## Your program is codex")[1]
+        for wrong in ("Commit to your branch", "Finished — `\"$UML_HUB", "`nothing_to_ship: the work is in the folder`", "write only to your copy", "subagents of this chat"):
+            self.assertNotIn(wrong, ours)
+        for right in ("no commits", "stronger than what the brief says", "without a line `nothing_to_ship`", "the dispatcher runs the checks and accepts", "write only to the folder"):
+            self.assertIn(right, ours)
+        self.status(run, state="done", shipped="none")
+        self.assertIn(f"dispatch merge {run['run_id']}", "\n".join(core.cmd_recover(self.sh, self.paths)))
+        ran = self.root / "ran"
+        card = self.mine / "projects/notes/PROJECT.md"
+        card.write_text(card.read_text().replace("test -f a.txt", f"echo x >> {ran}"))
+        engine.sync(self.engine)
+        self.assertIn("passed", core.cmd_merge(self.sh, self.paths, run["run_id"]))
+        self.assertEqual(ran.read_text(), "x\n", "the checks ran once")
+        self.assertFalse((self.notes / ".git").exists())
+        self.assertIn('merge`: it runs `checks`', Path(self.claude_brief()).read_text())
+
+    def claude_brief(self) -> str:
+        return self.start("notes")["brief"]
+
     def test_old_snapshots_go_and_an_untrusted_folder_waits(self):
         runs = []
         for _ in range(plain.KEEP + 2):
@@ -110,9 +136,11 @@ class TestPlain(installed.Installed):
         self.assertNotIn("--sandbox", words, "Codex would ignore the closed folders")
         self.assertIn(f'projects={{"{run["disposable"]["at"]}"={{trust_level="untrusted"}}}}', words)
         rights = next(w for w in words if w.startswith("permissions.reader="))
-        for name in ("reports", "status", "terms", "runs"):
+        for name in ("briefs", "reports", "status", "terms", "runs"):
             self.assertIn(f'"{self.paths.state / name}"="deny"', rights)
         self.assertIn(f'"{run["report"]}"="write"', rights)
+        self.assertIn(f'"{run["brief"]}"="read"', rights)
+        self.assertIn("your own brief is open", words[-1])
         run, cmd = runs["antigravity"]
         self.assertFalse(cmd.startswith("cd "), "its hooks are in the root of our copy")
         self.assertTrue((Path(run["worktree"]) / ".agents/hooks.json").is_file())

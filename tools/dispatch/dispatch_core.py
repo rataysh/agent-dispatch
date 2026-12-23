@@ -1161,6 +1161,10 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
         return plain.accept(sh, paths, run, no_checks, approved)
     home = merge_home(run, paths.hub)
     wt, branch = repos.folder(run), run["branch"]
+    try:
+        gates.require_git(sh, paths.hub)
+    except policy.Refused as e:
+        raise DispatchError(f"merge refused: {e}")
     require_shippable(paths, run, approved)
     if not Path(wt).is_dir():
         raise DispatchError(f"no copy {wt}")

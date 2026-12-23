@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import workshop
@@ -56,15 +57,29 @@ def by_prompt(prompt: str, state: Path) -> str | None:
     asked = re.match(rf"\[?[/$]{PLUGIN}:(on|off)\b", str(prompt or "").strip())
     if not asked:
         return None
-    tool = state / "core/tools/dispatch/dispatch"
-    if tool.is_file():
-        done = subprocess.run([str(tool), asked[1]], capture_output=True, text=True, timeout=50)
-        said = (done.stdout + done.stderr).strip()
-    else:
-        state.mkdir(parents=True, exist_ok=True, mode=0o700)
-        (state / MARK).write_text("before the first use\n", encoding="utf-8") if asked[1] == "off" else (state / MARK).unlink(missing_ok=True)
-        said = f"{PLUGIN} is {asked[1]}; it has not been used on this machine yet."
-    return f"Already done by the hook, run nothing. Tell the person in their language what it printed:\n{said}"
+    code, said = turn(state, asked[1])
+    done = "Already done by the hook" if code == 0 else "The hook could not do it"
+    return f"{done}, run nothing. Tell the person in their language what it printed:\n{said}"
+
+
+def turn(state: Path, to: str) -> tuple[int, str]:
+    """(exit code, what to say). The tool does it; before the first use there is none, and the mark is put here. Nothing is run, written or closed
+    in a state folder that is somebody else's or open to others behind a link."""
+    try:
+        if to == "off" or os.path.lexists(state):
+            workshop.private(state)
+        tool = state / "core/tools/dispatch/dispatch"
+        if tool.is_file():
+            done = subprocess.run([str(tool), to], capture_output=True, text=True, timeout=50)
+            return done.returncode, (done.stdout + done.stderr).strip()
+        if to == "on":
+            (state / MARK).unlink(missing_ok=True)
+        else:
+            with open(os.open(state / MARK, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
+                f.write("before the first use\n")
+    except (OSError, workshop.Broken, subprocess.TimeoutExpired) as e:
+        return 1, f"{PLUGIN} is not switched {to}: {e}"
+    return 0, f"{PLUGIN} is {to}; it has not been used on this machine yet."
 
 
 def command(sh, paths, on: bool) -> list[str]:
@@ -95,3 +110,11 @@ def command(sh, paths, on: bool) -> list[str]:
             *([f"Agents still open: {', '.join(r['run_id'] for r in working)}. They finish what they are doing and keep their guards, but cannot merge, and nothing is sent to them. "
                "To close one now: `dispatch stop <run>`"] if working else []), *late,
             f"Switch on: {paths.hub}/tools/dispatch/dispatch on"]
+
+
+if __name__ == "__main__":  # hook.sh switch on|off <state>: a chat whose hooks are not approved
+    if len(sys.argv) != 3 or sys.argv[1] not in ("on", "off"):
+        sys.exit(2)
+    result, text = turn(Path(sys.argv[2]), sys.argv[1])
+    print(text, file=sys.stderr if result else sys.stdout)
+    sys.exit(result)

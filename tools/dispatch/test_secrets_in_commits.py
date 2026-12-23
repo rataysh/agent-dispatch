@@ -25,6 +25,18 @@ class TestOwn(td.MergeBase):
         self.assertNotIn(KEY, str(said.exception))
         return re.findall(r"\[([0-9a-f]{10})\]", str(said.exception))
 
+    def test_an_old_git_does_not_merge(self):
+        self.commit(self.wt, "b.txt", "b\n")
+        real = self.sh.git
+        for said in ("git version 2.40.4", "git version 1.99.0", "", "something else"):
+            def git(cwd, *args, **kw):
+                return (0, said + "\n", "") if args == ("--version",) else real(cwd, *args, **kw)
+            with self.subTest(said=said), mock.patch.object(self.sh, "git", git), self.assertRaisesRegex(core.DispatchError, "merge refused: git 2.41 or newer"):
+                core.cmd_merge(self.sh, self.paths, "x")
+        self.assertNotIn("b.txt", self.origin_log())
+        for said in ("git version 2.41.0", "git version 2.54.0 (Apple Git-157)", "git version 3.0.1"):
+            gates.require_git(mock.Mock(git=lambda *a: (0, said, "")), self.wt)
+
     def test_a_reason_for_files_outside_the_scope_does_not_skip_the_search(self):
         with core.edit_run(self.paths, "x") as run:
             run["scope_paths"] = ["projects/demo-a"]

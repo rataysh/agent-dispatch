@@ -92,7 +92,7 @@ class TestCommands(Start):
         for agent in ("codex", "antigravity"):
             run, cmd, _ = self.launch(agent)
             brief = Path(run["brief"]).read_text()
-            for text in ("not Claude Code", "projects/demo-a/CLAUDE.md", "needs_owner", run["status_file"], "the dispatcher merges"):
+            for text in ("not Claude Code", "projects/demo-a/CLAUDE.md`; a file that is not there has no rules", "needs_owner", run["status_file"], "the dispatcher merges"):
                 self.assertIn(text, brief)
             self.assertNotIn("cd projects", cmd)  # hooks and the sandbox count from the root of the copy
 

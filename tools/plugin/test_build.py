@@ -95,6 +95,40 @@ class PluginTests(unittest.TestCase):
         (state / "off").write_text("")
         self.assertEqual(self.hook(*guards, state=state, session_id="S1", **push).stdout, "")
 
+    def test_a_path_with_the_word_starts_no_script(self):
+        """Only the message counts, as README says; when it cannot be cut out of the event, the script looks itself."""
+        fake = self.root / "bin"
+        fake.mkdir()
+        (fake / "python3").write_text(f"#!/bin/sh\ntouch '{self.root}/ran'\n")
+        (fake / "python3").chmod(0o755)
+        state, ran = self.root / "quiet/state", self.root / "ran"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UML_") and k not in ("AGENT_DISPATCH_HOME", "CLAUDE_PROJECT_DIR")}
+        env |= {"UML_STATE": str(state), "PATH": f"{fake}:{env['PATH']}"}
+
+        def runs(text: str) -> bool:
+            ran.unlink(missing_ok=True)
+            p = subprocess.run(["sh", str(self.plugin / "hooks/hook.sh"), "prompt"], input=text, capture_output=True, text=True, env=env, cwd=self.root)
+            self.assertEqual((p.returncode, p.stdout, p.stderr), (0, "", ""))
+            return ran.exists()
+        event = {"session_id": "S", "cwd": "/x/agent-dispatch:/y", "transcript_path": "/x/dispatch.jsonl"}
+        big = "a \"quoted\" \\ word\n" * 40_000
+        for off in (False, True):
+            if off:
+                state.mkdir(parents=True)
+                (state / "off").write_text("")
+            for shape in ({"separators": (",", ":")}, {}, {"indent": 1}):
+                for order in (lambda m: {**event, "prompt": m}, lambda m: {"prompt": m, **event}):
+                    for prompt, wanted in (("fix the table", False), ("", False), ('say "prompt": "x" \\', False), ("/agent-dispatch:dispatch", True), ('a "b" \\ /agent-dispatch:on "c"', True), ("you are the Dispatcher", not off)):
+                        with self.subTest(off=off, shape=shape, prompt=prompt):
+                            self.assertEqual(runs(json.dumps(order(prompt), **shape)), wanted)
+            self.assertFalse(runs(json.dumps({**event, "prompt": big})))
+            self.assertTrue(runs(json.dumps({**event, "prompt": big + "agent-dispatch:off"})))
+        self.assertTrue(runs('{"cwd": "agent-dispatch:", "prompt": 5}'))
+
+    def test_the_header_names_every_program(self):
+        text = (self.plugin / "skills/dispatch/SKILL.md").read_text()
+        self.assertIn("`--agent antigravity`) only for research", text)
+
     def test_the_dispatcher_is_known_by_its_field_not_by_a_word(self):
         state = self.root / "word/state"
         (state / "core").mkdir(parents=True)

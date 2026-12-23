@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from pathlib import Path
 
 import address
@@ -79,6 +80,9 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
     url = out(Path(top), "config", "--get", "remote.origin.url") if top else ""
     if why := address.refusal(url):
         raise Refused(f"{top}: {why}")
+    if url and (len(out(Path(top), "config", "--get-all", "remote.origin.url").splitlines()) > 1 or out(Path(top), "config", "--get-all", "remote.origin.pushurl")):
+        raise Refused(f"{top}: origin has one more address, for sending: work would go to a place nobody has named. It is not shown here, there may be a key in it. "
+                      f"See `git -C {shlex.quote(top)} remote get-url --push --all origin`; leave one address for both (`git config --unset-all remote.origin.pushurl`) and repeat")
     said, program = [f"connected: {name} — {path}"], trust.program()
     if url:
         clone = Path(top)

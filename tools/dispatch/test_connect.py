@@ -36,6 +36,21 @@ class TestConnect(installed.Installed):
         self.assertNotIn("FAKE", str(said.exception))
         self.assertEqual(self.traces("FAKE"), [str(self.mine / "repos.json")], "only where the person wrote it")
 
+    def test_another_address_for_sending_is_refused_at_once(self):
+        """`start` would refuse it anyway, after the person has filled in the card."""
+        was = (self.mine / "repos.json").read_text()
+        for key, value in (("pushurl", "https://user:FAKE@server.example/site"), ("pushurl", "https://server.example/other"), ("url", "https://FAKE@server.example/two")):
+            self.sh.git(self.toys, "config", "--add", f"remote.origin.{key}", value)
+            for own in (False, True):
+                with self.subTest(key=key, value=value, own=own), self.assertRaisesRegex(connect.Refused, "one more address|holds a password") as said:
+                    self.connect(self.toys, own=own)
+                self.assertNotIn("FAKE", str(said.exception))
+                self.assertNotIn("server.example", str(said.exception))
+            self.sh.git(self.toys, "config", "--unset", f"remote.origin.{key}", value.replace(".", "[.]"))
+        self.assertEqual((self.mine / "repos.json").read_text(), was)
+        self.assertEqual(self.traces("FAKE"), [])
+        self.connect(self.toys / "game", checks="none")
+
     def test_a_parameter_of_any_name_is_not_printed(self):
         for tail in ("?access=FAKE", "?token=FAKE", "?whatever=FAKE", "#FAKE", ";v=FAKE"):
             self.sh.git(self.toys, "config", "remote.origin.url", f"https://server.example/site{tail}")

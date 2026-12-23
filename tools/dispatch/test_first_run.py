@@ -51,6 +51,64 @@ class TestFirstRun(installed.Installed):
         self.assertEqual(self.appoint(AGENT_DISPATCH_HOME=str(home))[1], home)
         self.assertIn("Mine.", (self.person / "state/core/CLAUDE.md").read_text())
 
+    def test_a_new_installation_as_the_readme_says(self):
+        _, home = self.appoint()
+        (home / "rules.md").write_text("Mine.\n")
+        state, claude = self.person / "state", (self.source / "tools/dispatch/engine.py", "claim")
+        said = {"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"}
+        engine.shutil.rmtree(self.source.parent)  # the plugin is removed and installed again: the record is still there
+        self.source = self.version("0.2.0")
+        self.assertEqual(self.appoint()[1], home)
+        self.assertIn("Mine.", (state / "core/CLAUDE.md").read_text())
+        engine.shutil.rmtree(state)  # the record is deleted: the old folder is not taken by itself, only when it is named
+        answer, other = self.appoint()
+        self.assertEqual(other, home.with_name(home.name + "-personal"))
+        self.assertIn(f"AGENT_DISPATCH_HOME={home}", answer)
+        self.assertNotIn("Mine.", (state / "core/CLAUDE.md").read_text())
+        self.assertEqual(self.appoint(AGENT_DISPATCH_HOME=str(home))[1], home)
+        self.assertIn("Mine.", (state / "core/CLAUDE.md").read_text())
+        engine.shutil.rmtree(home)  # only the personal folder is deleted: it does not start until there is one
+        p = self.call(sys.executable, "-B", self.source / "tools/dispatch/engine.py", "claim", stdin=said)
+        self.assertIn(f"the personal folder {home} is gone", p.stdout)
+        self.assertFalse(home.exists())
+        home.mkdir(mode=0o700)
+        self.assertEqual(self.appoint(AGENT_DISPATCH_HOME=str(home))[1], home)
+
+    def test_switching_before_the_first_use_checks_the_folder(self):
+        """A state folder behind a link that leads to an open folder: its rights and what is in it stay, whichever way it is switched."""
+        hook = self.source.parent / "hooks/hook.sh"
+        hook.parent.mkdir()
+        hook.write_text((HERE.parent / "plugin/parts/hooks/hook.sh.in").read_text())
+        state, open_one = self.person / "state", self.person / "open"
+        tool = open_one / "core/tools/dispatch/dispatch"
+        foreign.write(open_one, {"a.txt": "a\n", "core/tools/dispatch/dispatch": f"#!/bin/sh\ntouch {self.person}/ran\n"})
+        tool.chmod(0o755)
+        open_one.chmod(0o755)
+        state.symlink_to(open_one)
+        ways = {"switch": lambda to: self.call("sh", hook, "switch", to),
+                "prompt": lambda to: self.call("sh", hook, "prompt", stdin={"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:{to}"})}
+        for name, way in ways.items():
+            for to in ("off", "on"):
+                with self.subTest(way=name, to=to):
+                    p = way(to)
+                    self.assertIn("open to other users", p.stdout + p.stderr)
+                    self.assertEqual((open_one.stat().st_mode & 0o777, sorted(x.name for x in open_one.iterdir())), (0o755, ["a.txt", "core"]))
+                    self.assertFalse((self.person / "ran").exists(), "nothing from it is run")
+        state.unlink()
+        (self.person / "victim").write_text("keep\n")
+        for name, way in ways.items():
+            with self.subTest(way=name):
+                self.assertIn("is on", way("on").stdout)
+                self.assertFalse(state.exists(), "nothing to switch on: nothing is made")
+                self.assertIn("is off", way("off").stdout)
+                self.assertEqual((state.stat().st_mode & 0o777, (state / "off").is_file()), (0o700, True))
+                self.assertIn("is on", way("on").stdout)
+                self.assertFalse((state / "off").exists())
+                (state / "off").symlink_to(self.person / "victim")
+                self.assertIn("not switched off", (p := way("off")).stdout + p.stderr)
+                self.assertEqual((self.person / "victim").read_text(), "keep\n")
+                engine.shutil.rmtree(state)
+
     def test_a_personal_folder_others_can_change_is_refused(self):
         home = self.person / "shared"
         foreign.write(home, {"hooks/x.py": "1\n", "rules.md": "r\n"})

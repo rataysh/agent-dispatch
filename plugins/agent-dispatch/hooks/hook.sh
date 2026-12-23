@@ -35,15 +35,17 @@ event=${1:-}
 
 case $event in
 switch)
-  if [ -x "$engine/tools/dispatch/dispatch" ]; then exec "$engine/tools/dispatch/dispatch" "$1"; fi
-  mkdir -p "$state" && chmod 700 "$state" || exit 1
-  case $1 in off) echo "before the first use" >"$state/off" ;; on) rm -f "$state/off" ;; *) exit 2 ;; esac
-  echo "agent-dispatch is $1; it has not been used on this machine yet."
-  exit 0 ;;
+  exec python3 -B "$root/core/tools/dispatch/switch.py" "${1:-}" "$state" ;;
 prompt)
   input=$(cat)
-  [ -n "$home" ] || case $input in *[Dd]ispatch*) ;; *) exit 0 ;; esac  # there the person may say it in their own language
-  [ ! -e "$state/off" ] || case $input in *agent-dispatch:*) ;; *) exit 0 ;; esac
+  # the message itself, not the path of the folder next to it; could not be cut out — the whole event is looked at
+  said=$input
+  case $input in *[Dd]ispatch*)
+    said=$(printf '%s' "$input" | LC_ALL=C sed -nE 's/.*"prompt" *: *"(([^"\\]|\\.)*)".*/=\1/p' 2>/dev/null)
+    said=${said:-$input} ;;
+  esac
+  [ -n "$home" ] || case $said in *[Dd]ispatch*) ;; *) exit 0 ;; esac  # there the person may say it in their own language
+  [ ! -e "$state/off" ] || case $said in *agent-dispatch:*) ;; *) exit 0 ;; esac
   printf '%s' "$input" | python3 -B "$root/core/tools/dispatch/engine.py" claim "${1:-claude}"
   exit 0 ;;
 esac

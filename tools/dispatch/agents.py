@@ -22,7 +22,7 @@ POINTER = "Your brief is in the file {}. Read it whole and do it."
 NOTE = """
 ## Your program is {agent}, not Claude Code
 
-- The rules do not load by themselves: read `{hub}CLAUDE.md`{root}{rules}. The working folder is {cwd}.
+- The rules do not load by themselves: read `{hub}CLAUDE.md`{root}{rules}; a file that is not there has no rules for you. The working folder is {cwd}.
 - You have none of the Claude Code skills, subagents and tools named in the rules: do the work yourself.
 - Do not ask a question in a window and do not wait on the screen: write a `needs_owner` line in the status file, then end the turn. The answer comes here as a message.
 - Rewrite the status file before the end of every turn: it shows that you have finished.
@@ -34,6 +34,7 @@ ACCESS = {
 }
 READER = ("You only read: the guards let you write the report and the status and nothing else. Commands run in a sandbox without network, a request to leave it is refused; "
           "pages — only with your web tools. Subagents, MCP servers and questions in a window are refused too. Do not bypass a refusal: put it in the report.")
+IN_FOLDER = "You are in a sandbox: commands have no network, you write only to the folder and the files named here. Do not bypass a refusal of the sandbox: put it in the report."
 NO_MERGE = " Commit to your branch; the dispatcher merges into `main`: when finished — `state: done`, `shipped: none`, do not call `dispatch merge`."
 
 
@@ -56,17 +57,18 @@ def brief_note(run: dict) -> str:
     rules = f" and `{run['where']}/CLAUDE.md`" if run.get("repo") else "" if run["project"] == "hub" else f" and `projects/{run['project']}/CLAUDE.md`"
     inside = run.get("cwd")
     if run.get("plain"):
-        rules = f" and `{run['worktree']}/projects/{run['project']}/CLAUDE.md`, if they are there"
+        rules = f" and `{run['worktree']}/projects/{run['project']}/CLAUDE.md`"
+    access = READER if agent == "antigravity" and run["role"] == "research" else IN_FOLDER if run.get("plain") else ACCESS[agent]
     return NOTE.format(agent=agent, rules=rules, hub=f"{run['worktree']}/" if inside else "", root="" if inside else " in the root of the copy",
                        cwd=f"`{inside}`" if inside else "the root of the copy",
-                       access=READER if agent == "antigravity" and run["role"] == "research" else ACCESS[agent] + ("" if run["role"] == "research" else NO_MERGE))
+                       access=access + ("" if run["role"] == "research" or run.get("plain") else NO_MERGE))
 
 
 REPO_NOTE = """
 ## The project lives in another repository
 
 - The working folder is {cwd}; the project's repository `{name}` is inside the workshop's copy `{worktree}`: `{copy}`, the project's folder is `{where}`.
-- First read `CLAUDE.md` in the root of that repository and in the project's folder, and `{where}/PROJECT.md`: they add to the workshop's rules and do not weaken them. The stack's rules come by themselves.
+- First read `CLAUDE.md` in the root of that repository and in the project's folder, if they are there, and `{where}/PROJECT.md`: they add to the workshop's rules and do not weaken them. The stack's rules come by themselves.
 - Change and commit only in `{copy}` (`git -C {copy} …`), on branch `{branch}`. The workshop's own files and the other folders in `repos/` are read-only.
 - Only `dispatch merge` sends anything to the server: first the search for secrets and the checks, then `main`. Do not push, your own branch neither; helpers take it from the local repository. It answers that the person's folder is NOT updated — put that and the reason into the report.
 - `checks` run in the project's folder. The workshop's tools are in `$UML_HUB/tools/…`.
@@ -90,9 +92,13 @@ PLAIN_NOTE = """
 - The working folder is the project itself, `{path}`: you change the person's real files, there is no separate copy. Write only inside it; read freely.
 - Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, read-only.
 - A snapshot was taken before you started: `dispatch undo {run}` brings the folder back. Make no backup copies of your own, no `git init`, no commits; do not push, whatever remotes it has.
-- Nothing is merged into a branch. Finished — `"$UML_HUB/tools/dispatch/dispatch" merge`: it runs `checks` from the card and records the work as accepted; then `state: done`, `shipped: none`, `nothing_to_ship: the work is in the folder`.
-- Journal of problems: `$UML_STATE/problems/`. Helpers are only subagents of this chat: one agent works in the folder at a time.
+{end}
 """
+PLAIN_END = """- Nothing is merged into a branch. Finished — `"$UML_HUB/tools/dispatch/dispatch" merge`: it runs `checks` from the card and records the work as accepted; then `state: done`, `shipped: none`, `nothing_to_ship: the work is in the folder`.
+- Journal of problems: `$UML_STATE/problems/`. Helpers are only subagents of this chat: one agent works in the folder at a time."""
+# Codex cannot write the state of the run from its sandbox: the dispatcher accepts. nothing_to_ship would tell it that there is nothing to accept
+PLAIN_END_OTHERS = """- This section is stronger than what the brief says about branches, commits, `dispatch merge` and the place for problems: here you do not commit and do not merge. Finished — run the `checks` of the card yourself, then `state: done`, `shipped: none`, without a line `nothing_to_ship`: the dispatcher runs the checks and accepts the work.
+- Problems go into your last message. You work alone: one agent works in the folder at a time."""
 
 
 COPY_NOTE = """
@@ -108,7 +114,8 @@ def repo_note(run: dict) -> str:
     if run.get("disposable"):
         return COPY_NOTE.format(**run["disposable"], worktree=run["worktree"], project=run["project"])
     if run.get("plain"):
-        return PLAIN_NOTE.format(path=run["cwd"], worktree=run["worktree"], project=run["project"], run=run["run_id"])
+        return PLAIN_NOTE.format(path=run["cwd"], worktree=run["worktree"], project=run["project"], run=run["run_id"],
+                                 end=PLAIN_END if run.get("agent", "claude") == "claude" else PLAIN_END_OTHERS)
     if not run.get("repo"):
         return ""
     cwd = f"`{run['cwd']}`" if run.get("cwd") else "the root of the workshop's copy"
@@ -184,21 +191,21 @@ def untrusted_copy(run: dict) -> list[str]:
     return ["-c", f'projects={{{json.dumps(run["disposable"]["at"], ensure_ascii=False)}={{trust_level="untrusted"}}}}']
 
 
-CLOSED = ("reports", "status", "runs", "terms", "plans", "validation", "problems")  # of the state folder, even if not there yet
+CLOSED = ("briefs", "reports", "status", "runs", "terms", "plans", "validation", "problems")  # of the state folder, even if not there yet
 # Codex tells the model which folders are closed, and it obeys: it would not write its own report into one of them
-OPEN_FILES = (" The folders of reports and statuses are closed to you because of other agents' files; your own report and status named in the brief "
-              "are open: write them by full path.")
+OPEN_FILES = (" The folders of briefs, reports and statuses are closed to you because of other agents' files; your own brief is open for reading, "
+              "your own report and status named in it for writing: use their full paths.")
 
 
 def closed_reading(run: dict) -> list[str]:
     """Codex reads the whole disk by default. The researcher of a copy is independent: its sandbox does not see what other
-    agents wrote (the state folder but for briefs and rules) and the recorded chats of the programs. No --sandbox here: with it Codex ignores the profile."""
+    agents wrote or were told (the state folder but for its own brief and the rules) and the recorded chats of the programs. No --sandbox here: with it Codex ignores the profile."""
     state, home = Path(run["status_file"]).parent.parent, Path.home()
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-    others = sorted({*CLOSED, *(p.name for p in state.iterdir() if p.is_dir())} - {"briefs", "core"})
+    others = sorted({*CLOSED, *(p.name for p in state.iterdir() if p.is_dir())} - {"core"})
     rules = {**{str(p): "deny" for p in (*(state / n for n in others), codex / "sessions", claude / "projects", home / ".gemini/antigravity-cli/brain")},
-             **{p: "write" for p in own_files(run)}}
+             str(run["brief"]): "read", **{p: "write" for p in own_files(run)}}
     table = ", ".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(how)}" for p, how in rules.items())
     return ["-c", 'default_permissions="reader"', "-c", f'permissions.reader={{extends=":workspace", filesystem={{{table}}}}}']
 
