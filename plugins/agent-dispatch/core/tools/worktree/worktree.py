@@ -37,7 +37,7 @@ class Refused(Exception):
 def git(repo, *args, check=True):
     result = subprocess.run(['git', '-C', str(repo), *args], capture_output=True, text=True)
     if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        raise RuntimeError(f"git {' '.join(args)}: {repos.hide(result.stderr.strip())}")
     return result
 
 
@@ -168,7 +168,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         print(json.dumps(new(Path(args.repo), args.project, args.name, args.base, expect=args.expect, agent=args.agent), ensure_ascii=False))
-    except (Refused, repos.Broken) as error:
+    except (Refused, repos.Broken, workshop.Broken) as error:
         print(f'worktree new: {error}', file=sys.stderr)
         return 1
     except RuntimeError as error:

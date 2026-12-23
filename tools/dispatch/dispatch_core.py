@@ -98,7 +98,8 @@ class Shell:
         return p.returncode, p.stdout, p.stderr
 
     def git(self, cwd, *args, timeout: float = 300) -> tuple[int, str, str]:
-        return self.run(["git", *args], cwd=cwd, timeout=timeout)
+        code, out, err = self.run(["git", *args], cwd=cwd, timeout=timeout)
+        return code, out, repos.hide(err)
 
     def terms_dir(self) -> Path:
         return self.terms or terminals.folder()
@@ -646,22 +647,37 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     return run
 
 
-RESTRICTED = "› 1. Open restricted"  # Codex's screen for a folder without trust, this answer is chosen
+ASKED, RESTRICTED, KEYS = "Folder access", "› 1. Open restricted", "enter continue"  # Codex's screen for a folder without trust, this answer is chosen
+AGAIN = 3  # seconds the very same question must stay before Enter is repeated
 TOOK = agents.POINTER.split("{}")[0]  # the first message is in the chat: nothing asks any more
+
+
+def asks_trust(tail: list[str], folder: str) -> bool:
+    """The whole screen is that question about that folder: its title, the folder, the chosen answer, the others and the line of keys, nothing after them.
+    The same words in a log or in somebody's text are not a question."""
+    lines = [line.strip() for line in tail if line.strip()]
+    if RESTRICTED not in lines or ASKED not in lines:
+        return False
+    title, chosen = lines.index(ASKED), lines.index(RESTRICTED)
+    others = lines[chosen + 1:-1]
+    return (title < chosen and lines.count(RESTRICTED) == 1 and lines[-1].startswith(KEYS) and all(re.match(r"\d\. ", x) for x in others)
+            and "".join("".join(lines[title + 1:chosen]).split()).startswith("".join(folder.split())))
 
 
 def open_restricted(sh: Shell, run: dict, wait: float = 25, sleep=time.sleep) -> bool:
     """Codex asks about an untrusted folder even when the launch says "untrusted". We give only the answer that grants nothing and saves
     nothing; any other screen is left to the person."""
-    answered = False
+    answered, quiet = False, 0
     for _ in range(int(wait)):
         try:
             tail = (sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}).get("tail") or []
-            if any(RESTRICTED in line for line in tail):  # again if it stays: a key pressed before Codex reads the keyboard is lost
-                sh.term("terminal", "send", "--terminal", run["terminal"], "--text", "", "--enter")
-                answered = True
-            elif any(TOOK in line for line in tail):  # Codex's empty chat flashes before the question and is no sign
+            if any(TOOK in line for line in tail):  # the chat has begun, whatever else is on the screen. Codex's empty chat flashes before the question and is no sign
                 return answered
+            if asks_trust(tail, run.get("cwd") or ""):
+                if quiet == 0:  # a key pressed before Codex reads the keyboard is lost: once more only if the whole question is still there
+                    sh.term("terminal", "send", "--terminal", run["terminal"], "--text", "", "--enter")
+                    answered, quiet = True, AGAIN
+                quiet -= 1
         except DispatchError:
             pass  # the terminal is still opening
         sleep(1)
@@ -1030,6 +1046,15 @@ def require_shippable(paths: Paths, run: dict, approved: str | None) -> None:
                             "if there is, the lead rewrites the status first")
 
 
+def require_on(paths: Paths) -> None:
+    """The plugin is switched on; asked again right before the result leaves: the checks may take an hour."""
+    if engine.info(paths.hub):
+        try:
+            switch.require_on(paths.state)
+        except switch.Off as e:
+            raise DispatchError(str(e))
+
+
 def merge_gates(sh: Shell, paths: Paths, run: dict, outside: str | None, home: repos.Home | None = None, since: str | None = None) -> None:
     """After the rebase, before checks: the card is intact, the scope, independent validation, hygiene."""
     wt, hub = repos.folder(run), run["worktree"] if home else None
@@ -1044,7 +1069,7 @@ def merge_gates(sh: Shell, paths: Paths, run: dict, outside: str | None, home: r
             policy.require_scope(sh, run, card, wt, home, since)
             gates.require_no_secrets(wt, since or trunk)
         gates.require_validation(sh, card, paths.state, run["run_id"], wt, trunk)
-        if not (home and home.guest):
+        if not home or home.hygiene and not home.guest:
             gates.require_hygiene(sh, wt, hub, trunk, project_repo=bool(home))
     except (policy.Refused, repos.Broken) as e:
         raise DispatchError(f"merge refused: {e}")
@@ -1068,7 +1093,7 @@ def require_way(sh: Shell, run: dict, home: repos.Home) -> None:
         raise DispatchError(f"merge refused: the git settings of {home.clone} replace addresses (url.….insteadOf) — remove that")
     ways = [sh.git(where, "remote", "get-url", "--push", "--all", "origin")[1].split() for where in (run["repo_copy"], home.clone)]
     if not ways[0] or ways[0] != ways[1]:
-        raise DispatchError(f"merge refused: push from the copy goes to {', '.join(ways[0]) or 'nowhere'}, not to {home.url}")
+        raise DispatchError(f"merge refused: push from the copy goes to {repos.hide(', '.join(ways[0])) or 'nowhere'}, not to {home.url}")
 
 
 def merge_lock(home: repos.Home | None) -> str:
@@ -1104,11 +1129,7 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
     if approved:
         cmd_approve(paths, run_id, "merge", approved)
     run = load_run(paths, run_id)
-    if engine.info(paths.hub):
-        try:
-            switch.require_on(paths.state)
-        except switch.Off as e:
-            raise DispatchError(str(e))
+    require_on(paths)
     if run.get("plain"):
         return plain.accept(sh, paths, run, no_checks, approved)
     home = merge_home(run, paths.hub)
@@ -1144,8 +1165,9 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             raise DispatchError("a new commit appeared in the branch during the checks — merge refused: repeat merge")
         if home:
             require_way(sh, run, home)
-        with edit_run(paths, run_id) as run:  # during the checks the owner could answer or reject
+        with edit_run(paths, run_id) as run:  # during the checks the owner could answer or reject, or switch us off
             require_shippable(paths, run, approved)
+            require_on(paths)
             to = home.remote_branch(run_id) if guest else home.main if home else "main"
             code, out, err = sh.git(wt, "push", "origin", f"{sha}:refs/heads/{to}", timeout=1800 if guest else 300)  # exactly the checked commit
             if code != 0:

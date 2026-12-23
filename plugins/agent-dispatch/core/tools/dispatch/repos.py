@@ -6,6 +6,8 @@
 `guest: true` on a repository — we are guests there (a work one, someone else's): the project's card, `CLAUDE.md` and backlog are in the workshop,
 `projects/<project>/`, and nothing is added to the repository; `dispatch merge` sends only its own branch, people merge it with a pull request. `branch` — the beginning
 of that branch's name on the server (`feature/`, `wt/` by default), `agents` — which programs see its code (only claude by default).
+`hygiene: false` — a repository of the person's own that does not live by the workshop's tidiness rules (repo-hygiene); `connect --own` writes it.
+An address with a password or a token in it is refused before it is written anywhere.
 `main` — the main branch's name, if not main. `clone` — the main copy on this machine (next to the workshop by default); `folder` — the project's folder in its repository ("." — the root, the default); `publish` — which places
 the project's card may open (none by default); `read` — read-only neighbours: a repository or hub → paths.
 `folders` — projects that are ordinary folders, not repositories with a server (plain.py).
@@ -25,7 +27,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import trust
+from address import hide  # noqa: E402
+import address  # noqa: E402
+import trust  # noqa: E402
 import workshop  # noqa: E402
 
 FILE = "repos.json"
@@ -34,7 +38,7 @@ MAIN = "refs/remotes/origin/main"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,62}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:[./][A-Za-z0-9_-]+)*")
 GUEST_ONLY = ("branch", "agents")
-FIELDS = {"folders": {"path": str}, "repos": {"url": str, "clone": str, "main": str, "guest": bool, "branch": str, "agents": list}, "projects": {"repo": str, "folder": str, "publish": list, "read": dict}}
+FIELDS = {"folders": {"path": str}, "repos": {"url": str, "clone": str, "main": str, "guest": bool, "branch": str, "agents": list, "hygiene": bool}, "projects": {"repo": str, "folder": str, "publish": list, "read": dict}}
 
 
 class Broken(ValueError):
@@ -50,7 +54,9 @@ def clean(path, what: str = "path") -> str:
 
 
 def git(root, *args, timeout: float = 30) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, errors="replace", timeout=timeout)
+    done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, errors="replace", timeout=timeout)
+    done.stderr = hide(done.stderr)
+    return done
 
 
 @dataclass(frozen=True)
@@ -67,6 +73,7 @@ class Home:
     guest: bool = False
     branch: str = "wt/"
     agents: tuple[str, ...] = ()
+    hygiene: bool = True
 
     @property
     def tip(self) -> str:
@@ -131,6 +138,8 @@ def parse(text: str, beside: Path) -> dict[str, Home]:
     for name, row in repos.items():
         if "url" not in row:
             raise Broken(f"{FILE}: repos: {name} — url is needed")
+        if why := address.refusal(row["url"]):
+            raise Broken(f"{FILE}: repos: {name}: {why}")
         if not row.get("clone", "~").startswith(("~", "/")):
             raise Broken(f"{FILE}: repos: {name} — clone: a full path or a path from ~")
         if any(not BRANCH.fullmatch(row.get(k, "x").removesuffix("/")) for k in ("main", "branch")):
@@ -152,7 +161,8 @@ def parse(text: str, beside: Path) -> dict[str, Home]:
                          folder=clean(row.get("folder", "."), at), publish=tuple(publish),
                          read={r: [clean(p, at) for p in paths] for r, paths in read.items()}, main=repos[repo].get("main", "main"),
                          guest=repos[repo].get("guest", False), branch=repos[repo].get("branch", "wt/"),
-                         agents=tuple(repos[repo].get("agents", ["claude"] if repos[repo].get("guest") else [])))
+                         agents=tuple(repos[repo].get("agents", ["claude"] if repos[repo].get("guest") else [])),
+                         hygiene=repos[repo].get("hygiene", True))
         if out[name].guest and not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name):
             raise Broken(f"{at} — a guest's project name is the folder projects/{name}: lowercase Latin letters, digits, \".\", \"_\", \"-\"")
         for neighbour in read:
@@ -212,7 +222,7 @@ def of_run(run: dict, hub: Path) -> Home | None:
         return None
     now = home(hub, run.get("project") or "")
     if now is None or now.record() != run["repo"]:
-        raise Broken(f"the run was started in repository {run['repo'].get('name')} ({run['repo'].get('url')}), but the line of project "
+        raise Broken(f"the run was started in repository {run['repo'].get('name')} ({hide(str(run['repo'].get('url')))}), but the line of project "
                      f"{run.get('project')} in {FILE} is now different or gone: put it back")
     return now
 
@@ -230,7 +240,7 @@ def require_clone(clone: Path, url: str, name: str) -> None:
     got = git(clone, "config", "--get-all", "remote.origin.url").stdout.split("\n")[:-1]
     push = git(clone, "config", "--get-all", "remote.origin.pushurl").stdout.strip()
     if got != [url] or push:
-        raise Broken(f"{clone}: origin goes to {push or ', '.join(got) or 'nowhere'}, but {FILE} has {url} for {name}")
+        raise Broken(f"{clone}: origin goes to {hide(push or ', '.join(got)) or 'nowhere'}, but {FILE} has {url} for {name}")
 
 
 def show(home: Home, path: str) -> str | None:

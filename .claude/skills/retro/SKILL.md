@@ -1,6 +1,6 @@
 ---
 name: retro
-description: "Review of the workshop's chats on command: tools/retro marks where agents lost time, were denied by hooks, repeated manual work or were corrected by the owner; the agent reads only those places, finds causes and publishes one private page with up to 7 problems and up to 3 wins for the owner to pick from. Use when the owner says 'review the week', 'do a retro', 'review the chats of the last three days', 'where did agents go wrong', 'what keeps repeating with the agents', or types /retro. Use it for the same request in any language. Proposes only, never fixes. Not for one failing script (script-failure-fix) and not for video statistics."
+description: "Review of the workshop's chats on command: tools/retro marks where agents lost time, were denied by hooks, repeated manual work or were corrected by the owner; the agent reads only those places, finds causes and publishes one private page with up to 7 problems and up to 3 wins for the owner to pick from. Use when the owner says 'review the week', 'do a retro', 'review the chats of the last three days', 'where did agents go wrong', 'what keeps repeating with the agents', or types /retro. Use it for the same request in any language. Proposes only, never fixes. Not for one failing script (script-failure-fix) and not for statistics of a product."
 ---
 
 # Retro — chats of the period → one page → the owner picks

@@ -53,7 +53,8 @@ esac
 input=$(cat)
 sid=$(sed -n 's/^ *"session_id": *"\([^"]*\)".*/\1/p' "$state/dispatcher.json")
 [ -n "$sid" ] || exit 0
-case $input in *"$sid"*) ;; *) exit 0 ;; esac
+# the field of the event itself: inside a text or a command its quotes would be escaped
+case $input in *'"session_id":"'"$sid"'"'*|*'"session_id": "'"$sid"'"'*) ;; *) exit 0 ;; esac
 
 case $event in
 start)
@@ -62,6 +63,7 @@ start)
   [ -z "$said" ] || printf '%s\nThe command: %s\nHow to work: %s — read it again, it is not in your memory any more.\n' "$said" "$engine/tools/dispatch/dispatch" "$root/skills/dispatch/SKILL.md"
   exit 0 ;;
 guards)
+  [ -f "$engine/tools/agent-hooks/hub-hook.sh" ] || { echo "agent-dispatch: its working copy $engine is gone, so the dispatcher's guards cannot run. Appoint the dispatcher again: /agent-dispatch:dispatch" >&2; exit 2; }
   for name in "$@"; do
     said=$(printf '%s' "$input" | UML_ALL_HOOKS=1 sh "$engine/tools/agent-hooks/hub-hook.sh" "$name.py")
     code=$?

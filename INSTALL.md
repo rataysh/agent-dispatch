@@ -31,7 +31,7 @@ Then one message: what it is (one chat that takes tasks and starts agents); the 
 - No Homebrew: do not install it. Python — from python.org, Rust — from rustup.rs.
 - `claude` older than 2.1.329: ask to update.
 
-**Check:** `python ok` is printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell.
+**Check:** `python ok` is printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell. It must be zsh or bash, not fish or csh.
 
 ## 3. The plugin
 
@@ -54,6 +54,6 @@ codex plugin add agent-dispatch@agent-dispatch
 ## 4. Tell the person
 
 1. Open a **new** chat and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`; at its start Codex asks to review the plugin's hooks). You cannot do it for them: only the person appoints the dispatcher.
-2. Then write "connect <folder>" and give a task in plain words. The first start takes up to a minute more: it builds the terminal holder.
-3. Off and on: `/agent-dispatch:off`, `/agent-dispatch:on`. Removal: README "Switch off, update, remove".
+2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. The first start takes up to a minute more: it builds the terminal holder.
+3. Off and on: `/agent-dispatch:off`, `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`). Removal: README "Switch off, update, remove".
 4. What you installed, and every step that was not done or not checked.

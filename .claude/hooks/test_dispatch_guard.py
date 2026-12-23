@@ -34,7 +34,9 @@ class DispatchGuardTests(HookCase):
     def test_consents_are_not_written_by_hand(self):
         s = self.state
         for cmd in (f"echo '{{}}' > {s}/runs/r.json", f"echo x >>{s}/asks.json", f"cp /tmp/a.json {s}/runs/r.json", "sed -i '' s/a/b/ $UML_STATE/runs/r.json",
-                    f"printf PASS | tee {s}/validation/r.md", f"rm {s}/dispatcher.json", f"cd {s}/runs && mv /tmp/a r.json"):
+                    f"printf PASS | tee {s}/validation/r.md", f"rm {s}/dispatcher.json", f"cd {s}/runs && mv /tmp/a r.json",
+                    "rm -rf $UML_STATE/snapshots", "touch $UML_STATE/off", "cp /tmp/x $UML_STATE/core/tools/dispatch/dispatch", f"rm {s}/terms/a", f"rm {s}/watcher.json",
+                    f"echo 1 > {s}/sent/r.json"):
             with self.subTest(cmd=cmd):
                 self.assertIn("written only by dispatch itself", self.bash(cmd) or "")
         for cmd in (f"cat {s}/runs/r.json", f"cp {s}/runs/r.json /tmp/a.json", f"sed -n 1,5p {s}/runs/r.json", f"echo x > {s}/status/r.md", f"ls {s}/runs 2>/dev/null"):

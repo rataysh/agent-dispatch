@@ -1,0 +1,135 @@
+"""`dispatch connect` and what follows from it: keys in the address, a repository of the person's own, a person with Codex only, the switch."""
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE / "testdata")]
+import connect  # noqa: E402
+import dispatch_core as core  # noqa: E402
+import engine  # noqa: E402
+import installed  # noqa: E402
+import trust  # noqa: E402
+
+
+class TestConnect(installed.Installed):
+    def table_now(self) -> dict:
+        return json.loads((self.mine / "repos.json").read_text())
+
+    def traces(self, word: str) -> list[str]:
+        """Files of the state, the copies and the personal folder with the word, and the engine's whole history."""
+        found = [str(p) for part in ("state", "mine", "copies") for p in (self.root / part).rglob("*") if p.is_file() and word.encode() in p.read_bytes()]
+        return found + [x for x in self.sh.git(self.engine, "log", "--all", "-p", "--format=%H")[1].splitlines() if word in x]
+
+    def test_a_key_in_the_address_is_written_nowhere(self):
+        self.sh.git(self.toys, "config", "remote.origin.url", "https://user:FAKE@server.example/site")
+        for own in (False, True):
+            with self.assertRaisesRegex(connect.Refused, "holds a password") as said:
+                self.connect(self.toys, own=own)
+            self.assertNotIn("FAKE", str(said.exception))
+        (self.mine / "repos.json").write_text(json.dumps({"repos": {"toys": {"url": "https://FAKE@server.example/site"}}}))
+        with self.assertRaisesRegex(engine.Refused, "holds a password") as said:
+            engine.sync(self.engine)
+        self.assertNotIn("FAKE", str(said.exception))
+        self.assertEqual(self.traces("FAKE"), [str(self.mine / "repos.json")], "only where the person wrote it")
+
+    def test_a_key_that_came_later_is_not_shown(self):
+        self.connect(self.toys / "game", checks="none")
+        self.sh.git(self.toys, "config", "remote.origin.url", "https://user:FAKE@server.example/site")
+        with self.assertRaisesRegex(core.DispatchError, "origin goes to") as said:
+            self.start()
+        self.assertNotIn("FAKE", str(said.exception))
+        self.assertEqual(self.traces("FAKE"), [])
+
+    def test_an_own_repository_does_not_live_by_our_tidiness(self):
+        said = "\n".join(self.connect(self.toys / "game", own=True))
+        self.assertIn("game/PROJECT.md", said)
+        self.assertNotIn("NOT there", said)
+        self.assertIs(self.table_now()["repos"]["toys"]["hygiene"], False)
+        long = {"game/big.py": "x = 1\n" * 305}
+        run = self.start()
+        self.commit(run, long, "Add big")
+        self.assertRegex(core.cmd_merge(self.sh, self.paths, run["run_id"]), "^[0-9a-f]{10}")
+        table = self.table_now()
+        del table["repos"]["toys"]["hygiene"]  # a list from before: nothing is loosened by an update
+        (self.mine / "repos.json").write_text(json.dumps(table))
+        engine.sync(self.engine)
+        run = self.start()
+        self.commit(run, {"game/big2.py": "x = 1\n" * 305}, "Add big2")
+        with self.assertRaisesRegex(core.DispatchError, "repo-hygiene found errors"):
+            core.cmd_merge(self.sh, self.paths, run["run_id"])
+
+    def test_a_secret_still_stops_an_own_repository(self):
+        self.connect(self.toys / "game", own=True)
+        run = self.start()
+        self.commit(run, {"game/k.pem": "-----BEGIN " + "PRIVATE KEY-----\n"}, "Add k")
+        with self.assertRaisesRegex(core.DispatchError, "looks like a secret"):
+            core.cmd_merge(self.sh, self.paths, run["run_id"])
+
+    def test_own_says_what_it_needs(self):
+        was = (self.mine / "repos.json").read_text()
+        with self.assertRaisesRegex(connect.Refused, "--checks does not go"):
+            self.connect(self.toys / "game", own=True, checks="pytest")
+        self.assertEqual((self.mine / "repos.json").read_text(), was)
+        self.assertIn("NOT there yet", "\n".join(self.connect(self.lib, own=True)))
+
+    def test_git_without_a_server_is_named_so(self):
+        notes = self.folder()
+        self.sh.git(notes, "init", "-q")
+        self.sh.git(notes, "remote", "add", "elsewhere", "https://server.example/x")
+        self.assertIn("git without a remote named origin", "\n".join(self.connect(notes, checks="none")))
+
+    def test_codex_alone(self):
+        self.trust()
+        notes, nowhere = self.folder("my notes"), lambda name: None
+        self.trust()
+        only = lambda name: "/bin/codex" if name == "codex" else None  # noqa: E731
+        for n, (env, which) in enumerate((({"CODEX_SESSION_ID": "s"}, nowhere), ({"CODEX_THREAD_ID": "t"}, nowhere), ({}, only))):
+            with self.subTest(env=env), mock.patch.dict(os.environ, {**env, "CODEX_HOME": str(self.root / "codex")}), mock.patch.object(trust.shutil, "which", which):
+                (self.mine / "repos.json").write_text("{}")
+                said = self.connect(self.toys / "game", name=f"g{n}", checks="none")
+                self.assertRegex(said[-1], r"for Codex agents.*toys && codex`")
+                self.assertEqual(self.table_now()["repos"]["toys"]["agents"], ["claude", "codex"])
+                self.assertIn(f"cd '{notes}' && codex`", self.connect(notes, name=f"n{n}", checks="none")[-1])
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "c"}):
+            self.assertRegex(self.connect(notes, name="last", checks="none")[-1], "for Claude agents.*&& claude`")
+
+    def test_off_connects_nothing(self):
+        self.dispatch("off")
+        with self.assertRaisesRegex(connect.Refused, "switched off"):
+            self.connect(self.toys / "game", checks="none")
+
+    def test_off_during_the_checks_stops_the_push(self):
+        off = self.paths.state / "off"
+        self.connect(self.toys / "game", own=True)
+        run = self.start()
+        self.commit(run, {"game/a.js": "1\n"}, "Add a")
+        with mock.patch.object(core, "run_checks", lambda *a: off.write_text("")), self.assertRaisesRegex(core.DispatchError, "switched off"):
+            core.cmd_merge(self.sh, self.paths, run["run_id"])
+        self.assertEqual(self.log("toys"), ["init"])
+        off.unlink()
+        notes = self.folder()
+        self.connect(notes, checks=f"touch '{off}'")
+        run = self.start("notes")
+        with self.assertRaisesRegex(core.DispatchError, "switched off"):
+            core.cmd_merge(self.sh, self.paths, run["run_id"])
+        self.assertEqual(core.load_run(self.paths, run["run_id"])["state"], "running")
+
+    def test_the_dispatcher_does_not_edit_an_ordinary_folder(self):
+        notes = self.folder()
+        self.connect(notes, checks="none")
+        core.write_dispatcher(self.paths, "S")
+        env = {"UML_HUB": str(self.engine)}
+        for tool in ("Edit", "Write"):
+            self.assertIn("do not edit folders/notes/deep/b.txt", self.hook("edit-guard", tool, {"file_path": str(notes / "deep/b.txt")}, self.root, env) or "")
+        for path in (self.mine / "projects/notes/PROJECT.md", self.mine / "docs/backlog.md", self.root / "notes-2/a.txt"):
+            self.assertIsNone(self.hook("edit-guard", "Write", {"file_path": str(path)}, self.root, env), path)
+        core.write_dispatcher(self.paths, "another")
+        self.assertIsNone(self.hook("edit-guard", "Edit", {"file_path": str(notes / "a.txt")}, self.root, env))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -7,7 +7,7 @@
 - `core/` of the plugin is the files of this repository without tests, the demo project and the installer; the code is not forked. README is the one in the root; links to files the plugin does not have become plain words.
 - `parts/` — what only the plugin has: `hooks/hook.sh` (silent in every chat but the dispatcher's), the skills `dispatch`, `on`, `off`, the rules of agents. A file `<path>.in` becomes `<path>`; with the ending its rules do not act here.
 - `icon.svg` is the source of `icon.png`: chats that come together in one point. The catalogue takes the icon once, with the first submission. To draw it again: `chrome --headless --default-background-color=00000000 --window-size=1024,1024 --screenshot=icon.png icon.svg`.
-- A new version is `version` in `parts/plugin.json.in`: without it nothing updates for those who have the plugin.
+- A new version is `version` in `parts/plugin.json.in`: without it nothing updates for those who have the plugin. Raise it for every build that leaves this computer. The working copy of the tool also compares the build itself, not only the number.
 
 Before publishing: `claude plugin validate plugins/agent-dispatch --profile directory --strict`, and an install from a clean clone with separate settings (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`):
 

@@ -4,8 +4,9 @@
     <copy>/repos/<repo>/       worktree of the project's repository, branch wt/<name>: the only place to commit
     <copy>/repos/<neighbour>/  worktree of a repository to read, no branch
 
-The agent starts in the hub's part: Claude Code loads the hub's settings, and a .claude/settings.json of the nested
-repository, which could switch hooks off, is never the settings of the session.
+In a workshop the agent starts in the hub's part: Claude Code loads the hub's settings, and a .claude/settings.json of the nested
+repository is not the settings of the session. Installed as a plugin, the agent starts in the nested repository (dispatch_core.new_run):
+its settings and hooks work too, only switching all hooks off is overridden.
 """
 import os
 from pathlib import Path

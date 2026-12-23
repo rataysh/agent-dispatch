@@ -11,7 +11,7 @@ What is different from the plugin:
 - the `retro` skill puts quotes from your chats on a private claude.ai page, only when you ask for it;
 - the state is in `~/.local/state/<name>`, the agents' copies in `~/agent-copies/<name>`.
 
-You need the same programs as for the plugin, and Claude Code even if your own chat is in Codex. [Safety](../README.md#safety) is the same.
+You need the same programs as for the plugin, and Claude Code even if your own chat is in Codex. [Safety](../README.md#safety) is the same, with two differences: Gemini (Antigravity) can also be a lead or a worker here and change files in its copy, and a connected repository's own `.claude` settings do not work in its agents.
 
 ## 1. The folder
 
@@ -100,4 +100,4 @@ git -C ~/code/shop worktree prune         # in each connected repository
 git -C ~/code/shop branch --list 'wt/*'   # leftover local branches: delete those you do not need
 ```
 
-What stays: Claude Code's own records (`~/.claude.json` — trust, `~/.claude/projects` — chats), the Rust download cache in `~/.cargo`, lines in `.git/info/exclude` of a connected repository. The dispatcher chat waits for events for up to 7 days: close it.
+What stays: Claude Code's own records (`~/.claude.json` — trust, `~/.claude/projects` — chats), the Rust download cache in `~/.cargo`. The dispatcher chat waits for events for up to 7 days: close it.

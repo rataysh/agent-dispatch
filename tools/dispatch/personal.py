@@ -1,6 +1,7 @@
-"""The person's own folder: how a chat finds it and what of it goes into the engine (engine.py)."""
+"""The person's own folder: how a chat finds it and what goes into the engine (engine.py): from it and from the tool."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -66,6 +67,20 @@ def files(home: Path) -> dict[str, Path]:
             if "__pycache__" not in path.parts:
                 take(path, f"{place}/{path.relative_to(home / folder).as_posix()}", types)
     return out
+
+
+def tool(source: Path) -> dict[str, Path]:
+    """The files of the tool, place → file."""
+    return {p.relative_to(source).as_posix(): p for p in sorted(source.rglob("*"))
+            if p.is_file() and "__pycache__" not in p.parts and p.relative_to(source).parts[0] != "prebuilt"}
+
+
+def build_of(source: Path) -> str:
+    """A fingerprint of the tool: two builds may carry the same version."""
+    total = hashlib.sha256()
+    for rel, path in tool(source).items():
+        total.update(f"{rel}\0{os.access(path, os.X_OK)}\0".encode() + hashlib.sha256(path.read_bytes()).digest())
+    return total.hexdigest()[:16]
 
 
 def settings(home: Path) -> dict:

@@ -2,8 +2,7 @@
 
     {"folders": {"notes": {"path": "~/Documents/notes"}}}
 
-One agent at a time works right in the folder. A snapshot is taken before it starts (`<state>/snapshots/<run>/before`);
-`dispatch undo <run>` shows what has changed since and with --apply brings the folder back, keeping what it takes away.
+One agent at a time works right in the folder. A snapshot is taken before it starts (`<state>/snapshots/<run>/before`), the way back is undo.py.
 The card, rules and backlog lie in projects/<name>/ of the workshop; nothing of ours is added to the folder.
 A researcher of Codex or Antigravity does not work there: it reads a disposable copy of the folder, so several may read at once, also while a lead works.
 """
@@ -17,7 +16,6 @@ import shutil
 import stat
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import repos
@@ -92,8 +90,10 @@ def copy(source: Path, to: Path) -> None:
 
 
 def look(root: Path) -> dict[str, os.stat_result]:
+    def failed(error):
+        raise Refused(f"cannot read {error.filename}: {error.strerror}")
     out = {}
-    for where, dirs, files in os.walk(root):
+    for where, dirs, files in os.walk(root, onerror=failed):
         for name in (*dirs, *files):
             path = os.path.join(where, name)
             out[os.path.relpath(path, root)] = os.lstat(path)
@@ -117,35 +117,10 @@ def changes(before: Path, now: Path) -> dict[str, str]:
     return dict(sorted(out.items()))
 
 
-def drop(path: Path) -> None:
-    if path.is_dir() and not path.is_symlink():
-        shutil.rmtree(path)
-    elif os.path.lexists(path):
-        path.unlink()
-
-
-def restore(before: Path, now: Path, aside: Path) -> dict[str, str]:
-    """Bring the folder back to the snapshot; what was in it goes to `aside` first. The result is compared again."""
-    copy(now, aside)
-    found = changes(before, now)
-    for rel in found:
-        if found[rel] == "added" or stat.S_IFMT(os.lstat(before / rel).st_mode) != stat.S_IFMT((os.lstat(now / rel) if os.path.lexists(now / rel) else os.lstat(before / rel)).st_mode):
-            drop(now / rel)
-    for rel, how in found.items():  # sorted: a folder comes before what is in it
-        source, target = before / rel, now / rel
-        if how == "added":
-            continue
-        if source.is_dir() and not source.is_symlink():
-            target.mkdir(exist_ok=True)
-        else:
-            drop(target)
-            shutil.copy2(source, target, follow_symlinks=False)
-    for rel, how in reversed(found.items()):
-        if how != "added" and (before / rel).is_dir() and not (before / rel).is_symlink():
-            shutil.copystat(before / rel, now / rel)
-    if left := changes(before, now):
-        raise Refused(f"not everything came back ({', '.join(list(left)[:5])}); what was there is in {aside}")
-    return found
+def identity(st: os.stat_result) -> dict:
+    """Which folder it is, whatever it is called: the disk's number alone may change after a restart."""
+    born = getattr(st, "st_birthtime", None)
+    return {"inode": st.st_ino, **({"born": born} if born else {"disk": st.st_dev})}
 
 
 # ---------------------------------------------------------------- runs
@@ -212,6 +187,7 @@ def accept(sh, paths, run: dict, no_checks: bool, approved: str | None) -> str:
         note = f"check `{checks}` passed"
     with core.edit_run(paths, run["run_id"]) as run:
         core.require_shippable(paths, run, approved or "in place")
+        core.require_on(paths)
         core.policy.use_approvals(run, "merge")
         run.pop("show_first", None)
         run.update(state="merged", merged_at=core.now_iso())
@@ -229,11 +205,12 @@ def clone(path: Path, to: Path) -> None:
 
 
 def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
-    """The snapshot before the work; older ones of the same folder are pushed out."""
+    """The snapshot before the work; older ones of the same folder are pushed out. What an undo took away stays: it may be the only copy."""
     before = state / "snapshots" / run_id / "before"
     for lost in (state / "snapshots").glob("*"):  # a start that failed after its snapshot left no run
-        if not (state / "runs" / f"{lost.name}.json").exists():
+        if not (state / "runs" / f"{lost.name}.json").exists() and not any(lost.glob("undone-*")):
             shutil.rmtree(lost, ignore_errors=True)
+    root = identity(os.stat(path))
     try:
         clone(path, before)
     except Refused:
@@ -241,40 +218,8 @@ def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
         raise
     mine = [r for r in runs if folder_of(r) and real(folder_of(r)) == real(path) and Path(r["plain"]["snapshot"]).is_dir()]
     for old in mine[:max(0, len(mine) - KEEP + 1)]:
-        shutil.rmtree(Path(old["plain"]["snapshot"]).parent, ignore_errors=True)
-    return {"path": str(path), "snapshot": str(before)}
-
-
-def undo(run: dict, apply: bool, later: list[dict]) -> list[str]:
-    """What has changed in the folder since the run began; apply — bring it back."""
-    path, before = folder_of(run), Path((run.get("plain") or {}).get("snapshot") or "/nonexistent")
-    if path is None:
-        raise Refused(f"{run['run_id']} worked in git: undo is `git revert` there")
-    if not before.is_dir():
-        raise Refused(f"the snapshot of {run['run_id']} is gone: only the last {KEEP} of a folder are kept")
-    also = [f"The work of {', '.join(r['run_id'] for r in later)} came after it and goes too."] if later else []
-    if not apply:
-        found = changes(before, path)
-        rows = [f"- {how}: {rel}" for rel, how in list(found.items())[:50]] + ([f"- and {len(found) - 50} more"] if len(found) > 50 else [])
-        return [f"{path}: {len(found)} changes since {run['run_id']} began, the person's own edits included.", *rows, *also,
-                *([f"Bring it back: dispatch undo {run['run_id']} --apply"] if found else [])]
-    aside = before.parent / f"undone-{time.strftime('%Y%m%d-%H%M%S')}"
-    found = restore(before, path, aside)
-    return [f"{path} is as it was before {run['run_id']}: {len(found)} changes taken back, compared file by file.", *also, f"What was there: {aside}"]
-
-
-def cmd_undo(sh, paths, run_id: str, apply: bool) -> list[str]:
-    import dispatch_core as core
-    run, runs = core.load_run(paths, run_id), core.load_runs(paths)
-    if run.get("disposable"):
-        raise core.DispatchError(f"{run_id} only read a copy of {run['disposable']['of']}: there is nothing to undo")
-    path = folder_of(run)
-    later = [r for r in runs if path and folder_of(r) and nested(real(folder_of(r)), real(path)) and (r.get("started") or "") > (run.get("started") or "")]
-    try:
-        with core.file_lock(paths.state / "locks" / "workers.lock", wait=core.RUN_LOCK_WAIT):
-            alive = core.snapshot(sh)["terminals"]
-            if apply and (busy := [r["run_id"] for r in (run, *later) if r.get("terminal") in alive]):
-                raise Refused(f"an agent is still open in this folder: first `dispatch stop {busy[0]}`")
-            return undo(run, apply, later)
-    except Refused as e:
-        raise core.DispatchError(str(e))
+        gone = Path(old["plain"]["snapshot"])
+        shutil.rmtree(gone, ignore_errors=True)
+        if not any(gone.parent.glob("undone-*")):
+            shutil.rmtree(gone.parent, ignore_errors=True)
+    return {"path": str(path), "snapshot": str(before), "root": root}

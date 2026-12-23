@@ -14,8 +14,8 @@ import backlog  # noqa: E402
 import cleanup  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
-import plain  # noqa: E402
 import switch  # noqa: E402
+import undo  # noqa: E402
 import wishes  # noqa: E402
 import dispatch_core as core  # noqa: E402
 
@@ -85,9 +85,9 @@ def main(argv=None) -> int:
     sub.add_parser("recover", help="compare the runs with the live terminals")
     s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
     s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
-    s = sub.add_parser("undo", help="a project without git: what changed in the folder since the run began; --apply brings it back")
+    s = sub.add_parser("undo", help="a project without git: what changed in the folder since the run began; the list ends with a code, --apply CODE brings back exactly that list")
     s.add_argument("run")
-    s.add_argument("--apply", action="store_true")
+    s.add_argument("--apply", metavar="CODE", nargs="?", const="", help="the code the list ended with, after the person has agreed to the list")
     s = sub.add_parser("connect", help="add a project to the list: a folder or a git repository on this machine")
     s.add_argument("folder")
     s.add_argument("--name", help="short name; by default from the folder")
@@ -163,7 +163,7 @@ def main(argv=None) -> int:
         elif a.cmd == "recover":
             print("\n".join(core.cmd_recover(sh, paths)))
         elif a.cmd == "undo":
-            print("\n".join(plain.cmd_undo(sh, paths, a.run, a.apply)))
+            print("\n".join(undo.cmd_undo(sh, paths, a.run, a.apply)))
         elif a.cmd == "connect":
             print("\n".join(connect.connect(paths, a.folder, a.name, a.own, a.checks)))
         elif a.cmd in ("on", "off"):

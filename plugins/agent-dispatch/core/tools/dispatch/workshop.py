@@ -90,12 +90,17 @@ def copies_dirs(env=None, hub: Path | None = None) -> list[Path]:
 
 
 def private(folder: Path) -> Path:
-    """A folder for its own user only: state holds briefs and the owner's words, copies hold code. A link or someone else's folder is left alone."""
+    """A folder for its own user only: state holds briefs and the owner's words, copies hold code. Our own is closed; one that others
+    may open, behind a link or not ours, is left as it is and refused."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     st = folder.lstat()
     if stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and st.st_mode & 0o077:
         folder.chmod(0o700)
+    st = folder.stat()
+    if st.st_uid != os.getuid() or st.st_mode & 0o077:
+        raise Broken(f"{folder} ({os.path.realpath(folder)}) is open to other users of this computer, and it holds code and your words. Close it yourself "
+                     f"(chmod 700) or name another folder in {FILE}")
     return folder
 
 

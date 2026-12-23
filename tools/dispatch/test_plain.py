@@ -13,6 +13,7 @@ import cleanup  # noqa: E402
 import dispatch_core as core  # noqa: E402
 import installed  # noqa: E402
 import plain  # noqa: E402
+import undo  # noqa: E402
 
 
 class TestPlain(installed.Installed):
@@ -35,31 +36,6 @@ class TestPlain(installed.Installed):
         self.assertIn(f"dispatch undo {run['run_id']}", brief)
         self.assertNotIn("Commit", brief.split("## The project is an ordinary folder")[1])
 
-    def test_undo_brings_everything_back(self):
-        (self.notes / "link").symlink_to("a.txt")
-        (self.notes / "empty").mkdir()
-        os.chmod(self.notes / "a.txt", 0o755)
-        before = plain.look(self.notes)
-        run = self.start("notes")
-        (self.notes / "a.txt").write_text("spoiled\n")
-        os.chmod(self.notes / "a.txt", 0o644)
-        (self.notes / "deep/b.txt").unlink()
-        (self.notes / "deep").rmdir()
-        (self.notes / "deep").write_text("a file instead of a folder\n")
-        (self.notes / "link").unlink()
-        (self.notes / "link").mkdir()
-        (self.notes / "new/x").mkdir(parents=True)
-        (self.notes / "empty").rmdir()
-        self.live()
-        said = plain.cmd_undo(self.sh, self.paths, run["run_id"], False)
-        self.assertIn("- changed: a.txt", said)
-        self.assertEqual((self.notes / "a.txt").read_text(), "spoiled\n", "without --apply it only shows")
-        said = plain.cmd_undo(self.sh, self.paths, run["run_id"], True)
-        self.assertEqual({k: v.st_mode for k, v in plain.look(self.notes).items()}, {k: v.st_mode for k, v in before.items()})
-        self.assertEqual(((self.notes / "a.txt").read_text(), (self.notes / "deep/b.txt").read_text(), os.readlink(self.notes / "link")), ("one\n", "two\n", "a.txt"))
-        aside = Path(said[-1].removeprefix("What was there: "))
-        self.assertEqual((aside / "a.txt").read_text(), "spoiled\n", "what was taken away is kept")
-
     def test_one_agent_at_a_time(self):
         first = self.start("notes")
         self.live(first)
@@ -69,7 +45,7 @@ class TestPlain(installed.Installed):
             with self.assertRaisesRegex(core.DispatchError, "one agent at a time"):
                 self.start(project)
         with self.assertRaisesRegex(core.DispatchError, "first `dispatch stop"):
-            plain.cmd_undo(self.sh, self.paths, first["run_id"], True)
+            undo.cmd_undo(self.sh, self.paths, first["run_id"], "code")
         for kw in ({"role": "worker", "scope": "x", "done": "x"}, {"scope": "deep"}):
             with self.assertRaisesRegex(core.DispatchError, "one agent at a time"):
                 self.start("notes", **kw)
@@ -94,7 +70,7 @@ class TestPlain(installed.Installed):
         kept = [r for r in runs if Path(r["plain"]["snapshot"]).is_dir()]
         self.assertEqual(len(kept), plain.KEEP)
         with self.assertRaisesRegex(core.DispatchError, "is gone"):
-            plain.cmd_undo(self.sh, self.paths, runs[0]["run_id"], False)
+            undo.cmd_undo(self.sh, self.paths, runs[0]["run_id"], None)
         self.trust()
         with self.assertRaisesRegex(core.DispatchError, "not trusted yet in Claude Code"):
             self.start("notes")
@@ -117,7 +93,7 @@ class TestPlain(installed.Installed):
             self.assertIn(f"The project: `{at}`", Path(run["brief"]).read_text())
             self.assertNotIn("UML_PLAIN", cmd)
             with self.assertRaisesRegex(core.DispatchError, "nothing to undo"):
-                plain.cmd_undo(self.sh, self.paths, run["run_id"], True)
+                undo.cmd_undo(self.sh, self.paths, run["run_id"], "code")
         run, cmd = runs["codex"]
         words = shlex.split(cmd)
         self.assertEqual(words[:2], ["cd", run["disposable"]["at"]])
@@ -163,12 +139,17 @@ class TestPlain(installed.Installed):
         self.assertEqual((self.notes / "a.txt").read_text(), "one\n")
 
     def test_codex_gets_only_the_answer_that_grants_nothing(self):
-        chat, asks = ["  >_ OpenAI Codex (v1)"], ["  Folder access", "› 1. Open restricted", "  2. Back"]
-        for screens, sent in (([[], chat, asks, asks, [], [f"› {core.TOOK} x"]], 2), ([["› 1. Yes, I trust this folder"]] * 9, 0)):
-            sh, screens = mock.Mock(), list(screens)
-            sh.term.side_effect = lambda *a: {"terminal": {"tail": screens.pop(0) if len(screens) > 1 else screens[0]}} if a[1] == "read" else {}
-            self.assertEqual(core.open_restricted(sh, {"terminal": "own_1"}, wait=8, sleep=lambda s: None), bool(sent))
-            self.assertEqual(sum(c.args[1] == "send" for c in sh.term.call_args_list), sent)
+        chat = ["  >_ OpenAI Codex (v1)"]
+        asks = ["  Folder access", "  /x/pro", "  ject", "", "  Config and hooks stay disabled.", "", "› 1. Open restricted", "  2. Back to Agent Command Center", "", "  enter continue · esc back", ""]
+        began = [f"› {core.TOOK} x"]
+        for screens, sent in (([[], chat, asks, [], began], 1), ([asks] * 5 + [began], 2),  # a key pressed too early is lost: once more after a pause
+                              ([["› 1. Yes, I trust this folder"]], 0), ([[*began, "log: › 1. Open restricted"]] * 2, 0), ([[*asks, *began]], 0),
+                              ([["log: › 1. Open restricted"]], 0), ([["› 1. Open restricted"]], 0), ([[*asks, "$ "]], 0), ([[x.replace("/x/pro", "/y/pro") for x in asks]], 0)):
+            sh, left = mock.Mock(), list(screens)
+            sh.term.side_effect = lambda *a: {"terminal": {"tail": left.pop(0) if len(left) > 1 else left[0]}} if a[1] == "read" else {}
+            with self.subTest(screens=screens):
+                self.assertEqual(core.open_restricted(sh, {"terminal": "own_1", "cwd": "/x/project"}, wait=8, sleep=lambda s: None), bool(sent))
+                self.assertEqual(sum(c.args[1] == "send" for c in sh.term.call_args_list), sent)
 
 
 if __name__ == "__main__":

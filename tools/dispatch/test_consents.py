@@ -55,8 +55,12 @@ class TestAgentsCannotApprove(td.Base):
         shared = Path(self.tmp.name) / "shared"
         shared.mkdir(mode=0o755)
         (Path(self.tmp.name) / "link").symlink_to(shared)
-        core.workshop.private(Path(self.tmp.name) / "link")
+        for folder in (Path(self.tmp.name) / "link", Path("/usr")):  # behind a link; not ours
+            with self.assertRaisesRegex(core.workshop.Broken, "open to other users"):
+                core.workshop.private(folder)
         self.assertEqual(shared.stat().st_mode & 0o777, 0o755, "someone else's folder behind a link is left alone")
+        shared.chmod(0o700)
+        core.workshop.private(Path(self.tmp.name) / "link")
 
     def test_agent_role(self):
         for cmd, args in (("answer", {}), ("approve", {}), ("merge", {"approved": "go"}),

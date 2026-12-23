@@ -7,15 +7,19 @@ Only the personal folder is written; the project is not touched.
 from __future__ import annotations
 
 import json
-import os
 import re
 from pathlib import Path
 
+import address
 import engine
 import plain
 import repos
+import switch
 import trust
 import workshop
+
+
+CARD = "the first lines: `---`, `publish: none`, `checks: <the command that tests the project>`, `---`"
 
 
 class Refused(Exception):
@@ -42,8 +46,8 @@ def trunk(clone: Path) -> str:
 
 
 def programs(clone: Path) -> list[str]:
-    """Whose agents may see the code: Claude, and Codex if the person has already opened this repository there or connects it from there."""
-    return ["claude", *(["codex"] if trust.in_codex(clone) or os.environ.get("CODEX_THREAD_ID") else [])]
+    """Whose agents may see the code: Claude, and Codex if the person has already opened this repository there or works in it."""
+    return ["claude", *(["codex"] if trust.in_codex(clone) or trust.program() == "codex" else [])]
 
 
 def card(name: str, checks: str | None, note: str) -> str:
@@ -56,6 +60,8 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
     data = engine.info(main)
     if not data:
         raise Refused(f"this workshop is a repository of its own: write the project in {repos.FILE} (tools/dispatch/README.md)")
+    if switch.off(paths.state):
+        raise Refused(switch.HOW)
     path, home = plain.real(folder), Path(data["home"])
     name = name or slug(path.name)
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) or name == "hub":
@@ -69,7 +75,9 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
         raise Refused(str(e)) from e
     top = out(path, "rev-parse", "--show-toplevel")
     url = out(Path(top), "config", "--get", "remote.origin.url") if top else ""
-    said = [f"connected: {name} — {path}"]
+    if why := address.refusal(url):
+        raise Refused(f"{top}: {why}")
+    said, program = [f"connected: {name} — {path}"], trust.program()
     if url:
         clone = Path(top)
         if not (clone / ".git").is_dir():
@@ -79,20 +87,26 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
             repo = next(n for n in (slug(clone.name) or name, name, f"{name}-repo") if n not in table.get("repos", {}))
             main_branch = trunk(clone)
             table.setdefault("repos", {})[repo] = {"url": url, "clone": str(clone), **({"main": main_branch} if main_branch != "main" else {}),
-                                                   **({} if own else {"guest": True, "agents": programs(clone)})}
+                                                   **({"hygiene": False} if own else {"guest": True, "agents": programs(clone)})}
         own = not table["repos"][repo].get("guest")
         table.setdefault("projects", {})[name] = {"repo": repo, "folder": path.relative_to(clone).as_posix()}
         if own:
-            said.append(f"its card is {name}'s own PROJECT.md in that repository: `checks` there, committed and pushed")
+            if checks:
+                raise Refused(f"--checks does not go with a repository of the person's own: the command is in its PROJECT.md, line `checks`, committed and pushed ({CARD})")
+            row = repos.parse(json.dumps(table), main.parent)[name]
+            there = repos.show(row, row.card) is not None
+            said.append("a repository of the person's own: agents work in separate copies, `dispatch merge` sends finished work straight into its main branch")
+            said.append(f"its card is {row.card} in that repository" + ("" if there else f". It is NOT there yet, nothing starts without it: add it, commit and push ({CARD})"))
         else:
             said.append("a repository with a server: agents work in separate copies, `dispatch merge` sends a branch, the person merges it")
-        ready = trust.missing(clone)
+        ready = trust.missing(clone, program)
     else:
         if own:
-            raise Refused("--own is for a git repository with a server; this is an ordinary folder")
+            raise Refused("--own is for a git repository with a server (a remote named origin); this is an ordinary folder")
         table.setdefault("folders", {})[name] = {"path": str(path)}
-        said.append("an ordinary folder: one agent at a time, a snapshot before the work, `dispatch undo <run>` brings it back")
-        ready = trust.missing(path)
+        said.append(("git without a remote named origin, so it is treated as an ordinary folder" if top else "an ordinary folder")
+                    + ": agents change the files right here, one at a time, a snapshot before the work, `dispatch undo <run>` brings it back")
+        ready = trust.missing(path, program)
     text = json.dumps(table, ensure_ascii=False, indent=2) + "\n"
     repos.parse(text, main.parent)  # a row the core cannot read is not written
     if not own:
@@ -102,4 +116,4 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
         said.append(f"card: {at}" + ("" if checks else ". There is no check yet: put the command that tests the project into `checks`"))
     engine.put(home / repos.FILE, text.encode())
     engine.sync(main)
-    return said + ([f"left to do (for Claude agents): the folder {ready}"] if ready else [])
+    return said + ([f"left to do (for {'Codex' if program == 'codex' else 'Claude'} agents): the folder {ready}"] if ready else [])

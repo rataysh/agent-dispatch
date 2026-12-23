@@ -36,7 +36,7 @@ It opens with the output of `dispatch inbox` verbatim (if the person writes anot
 - Numbers belong only to "Waiting for you"; elsewhere — "see 7".
 - A result report: **Done** · **Not done** · **Next**, 1–3 items each, plain language, no paths or logs.
 - "Sent", "merged", "published" — only after you have read a successful response of every call: a call can report success while a refusal is inside: read the response. It failed — say so.
-- Phone, sound, smoothness, retention: until checked live, say "in the measurement" or "in the frames", not that it works; "the lag is gone" — after the owner says so or after a check on a phone.
+- What only a live check shows (a look, a sound, speed on a real device): until then say "in the measurement" or "on the screenshot", not that it works; "it is fast now" — after the owner says so or after a check on the device.
 - Each of your turns notifies the owner. Don't end a turn with "started" or "nothing yet": write when there is a result, a question or a failure.
 
 ## A new task from the owner

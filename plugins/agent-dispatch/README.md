@@ -15,7 +15,8 @@ You need:
 - macOS (or Linux, at your own risk), `git`;
 - Python 3.12, or late releases of 3.10 and 3.11, as `python3`. The one that comes with macOS is older: `brew install python`;
 - Rust 1.78+ and a C compiler, once, for the terminal holder: `brew install rust`, `xcode-select --install`. Ubuntu, Debian: [rustup](https://rustup.rs) and `sudo apt install build-essential`;
-- [Claude Code](https://code.claude.com/docs), logged in: agents are Claude Code by default. If you work in Codex only, its agents are Codex too.
+- a login shell that is zsh or bash: agents start through it; fish and csh will not do;
+- [Claude Code](https://code.claude.com/docs) 2.1.329 or newer, logged in: agents are Claude Code by default. If you work in Codex only, its agents are Codex too.
 
 First read [what it may do on your computer](#safety).
 
@@ -50,7 +51,9 @@ Or give the link to your agent: "Install this: https://github.com/rataysh/agent-
 | The result | a branch on that server; you merge it | already in the folder |
 | The way back | do not merge the branch | a snapshot before the work: "bring it back" |
 
-If you ask to connect a repository as your own, finished work goes straight into its main branch after the checks. Say "show me first" in a task to hold it.
+A git repository without a remote named `origin` counts as an ordinary folder: agents change the files right there. `connect` says which of the two it is, before the first task.
+
+If you ask to connect a repository as your own, finished work goes straight into its main branch after the checks. This way needs a card inside that repository, a file `PROJECT.md` that you commit and push; its first lines are `---`, `publish: none`, `checks: <your test command>`, `---`. Say "show me first" in a task to hold it.
 
 **Claude Code or Codex as the dispatcher.** Claude Code is the main way: the chat wakes up by itself when an agent finishes or asks. In Codex it waits up to 15 minutes after a start; later ask "what is new?".
 
@@ -58,7 +61,7 @@ To look at an agent's screen, ask the dispatcher for the command; leave the scre
 
 ## Switch off, update, remove
 
-**Off and on:** `/agent-dispatch:off` and `/agent-dispatch:on`, or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Agents that work at that moment finish and wait. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
+**Off and on:** `/agent-dispatch:off` and `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`), or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Nothing new starts, connects, merges or is brought back. Agents that work at that moment finish and wait; a merge whose checks are running stops before it sends anything, a sending that has begun ends. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
 
 **Update:** agents that are working keep the version they started with.
 
@@ -78,21 +81,25 @@ Your folders stay. Delete them if you do not need them:
 
 | Folder | What is in it |
 | --- | --- |
-| `~/agent-dispatch` | yours: the list of projects, rules, backlog, projects' cards. It is not a repository and has no address to be sent to |
-| `~/.local/state/agent-dispatch-plugin` | tasks, your answers, reports, snapshots of ordinary folders, a working copy of the tool |
+| `~/agent-dispatch` | yours: the list of projects, rules, backlog, projects' cards. If something was already at that place on the first run, it is not touched and yours is `~/agent-dispatch-personal`. The exact path is the line `home` in `~/.local/state/agent-dispatch-plugin/core/engine.json`: look there before you delete |
+| `~/.local/state/agent-dispatch-plugin` | tasks, your answers, reports, snapshots of ordinary folders and what "bring it back" took away, a working copy of the tool |
 | `~/agent-copies/agent-dispatch-plugin` | the copies agents work in. Look for work that is not sent yet before deleting |
 
-In a connected git repository there may also be local branches `wt/*` (`git worktree prune`, then delete those you do not need). Rust keeps the downloaded libraries in `~/.cargo`.
+In a connected git repository there may also be local branches `wt/*` (`git worktree prune`, then delete those you do not need). Claude Code and Codex keep their own records: which folders you trust and the chats of the agents. Rust keeps the downloaded libraries in `~/.cargo`.
+
+After a new installation your old folder is taken only if you name it: start the chat once as `AGENT_DISPATCH_HOME=~/agent-dispatch claude`.
 
 ## Safety
 
 - **Agents have your rights.** A Claude agent runs commands, writes files and reads the web without asking and without a sandbox. Everything you can open, it can open, `~/.ssh` included. In an ordinary folder it changes your real files; the snapshot is of that folder only. A Codex agent works in the sandbox of Codex and never asks for more. Gemini (Antigravity) only does research: it reads a disposable copy in its sandbox and writes one report. Hooks and settings a project brings in its own `.claude` may work in its agents too.
-- **The guards catch mistakes, not intent.** Hooks stop the dispatcher and Claude agents from force-pushing, skipping git hooks, writing keys into files, working outside the task's files, publishing without your word. In Codex the dispatcher's guards see commands only, not edits of files, and only if you approved the hooks. An agent talked into it by a malicious page can get around them. The real border is on the server: protect the main branch there.
+- **The guards catch mistakes, not intent.** Hooks stop the dispatcher and Claude agents from force-pushing, skipping git hooks, writing keys into files, working outside the task's files, publishing without your word. The dispatcher's chat does not edit your projects with its editing tools, ordinary folders included: a lead does, after a snapshot. In Codex the dispatcher's guards see commands only, not edits of files, and only if you approved the hooks. An agent talked into it by a malicious page can get around them. The real border is on the server: protect the main branch there.
 - **Other chats:** the plugin's hook starts in every chat, and leaves at once unless the chat is the dispatcher. It stores nothing from them. A message with the word "dispatch" is also checked by a local script: is it an appointment. Besides the command, a message that is only "you are the dispatcher" or begins with `/dispatch` appoints the chat.
 - **What runs on your computer:** the project's own checks at `merge`, outside any sandbox. They include tests the agent has just written, so at this step the code of a Codex agent leaves its sandbox too. In the dispatcher's chat, a watcher that waits for agents for up to 7 days and clears the copies and terminals of finished tasks. The terminal holder, built on your computer from [its sources](core/tools/agent-term/README.md): no server, no network port.
 - **What leaves your computer:** the plugin has no server and no statistics. What agents read goes to Anthropic through Claude Code, to OpenAI through Codex, or to Google through Antigravity. `git` fetches and pushes to the servers of your own projects. The first build downloads Rust libraries from crates.io. Check the rules of your employer.
 - **What it does not change:** settings of Claude Code and Codex. It only reads there whether you trust a folder and whether the plugin is on.
-- **Snapshots are full copies** of an ordinary folder, files with keys included. The last 5 stay in the state folder, readable only by you, also after you remove the plugin.
+- **Snapshots are full copies** of an ordinary folder, files with keys included. The last 5 stay in the state folder, readable only by you, also after you remove the plugin. "Bring it back" shows a list first and takes back exactly that list; if the folder was replaced or changed since, it refuses. What it takes away is kept until you delete it.
+- **Keys in addresses:** a repository whose `origin` has a password or a token in it (`https://user:token@server.example/…`) is not connected: the address would be copied into records. Keep the key in git's credential helper or use ssh.
+- **The plugin's folders are yours only.** If the state folder or the folder of copies is open to other users of the computer or is not yours, nothing starts.
 
 ## Not tested
 

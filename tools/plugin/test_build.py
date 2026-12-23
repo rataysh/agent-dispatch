@@ -95,6 +95,18 @@ class PluginTests(unittest.TestCase):
         (state / "off").write_text("")
         self.assertEqual(self.hook(*guards, state=state, session_id="S1", **push).stdout, "")
 
+    def test_the_dispatcher_is_known_by_its_field_not_by_a_word(self):
+        state = self.root / "word/state"
+        (state / "core").mkdir(parents=True)
+        for sid in ("codex", "d9ea3543-074d"):
+            (state / "dispatcher.json").write_text(json.dumps({"session_id": sid}, indent=2))
+            text = json.dumps({"session_id": sid})
+            said = self.hook("guards", "secret-guard", state=state, session_id="S2", cwd=f"/x/{sid}-app", tool_name="Write", tool_input={"file_path": f"/x/{sid}", "content": text})
+            self.assertEqual((said.returncode, said.stdout, said.stderr), (0, "", ""), sid)
+            own = self.hook("guards", "secret-guard", state=state, session_id=sid, tool_name="Write", tool_input={})
+            self.assertEqual(own.returncode, 2, "its working copy is gone: no guard is not a permission")
+            self.assertIn("Appoint the dispatcher again", own.stderr)
+
     def test_the_persons_folder_needs_no_environment(self):
         """The words are in the person's language, the state is named in the folder's hub.json; next door the same hook is silent."""
         home, state, near = (self.root / "own" / n for n in ("place", ".local/state/place", "near"))

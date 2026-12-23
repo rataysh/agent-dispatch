@@ -7,6 +7,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import shutil
 from pathlib import Path
 
 
@@ -40,10 +42,21 @@ def in_codex(folder: Path) -> bool:
     return False
 
 
+def codex_chat() -> bool:
+    return bool(os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID"))
+
+
+def program() -> str:
+    """Which program the person works in: the chat that calls us, otherwise the one that is installed; both — Claude."""
+    if os.environ.get("CLAUDE_CODE_SESSION_ID"):
+        return "claude"
+    return "codex" if codex_chat() or not shutil.which("claude") and shutil.which("codex") else "claude"
+
+
 def missing(folder: Path, agent: str = "claude") -> str:
     """'' — trusted; otherwise what the person does once."""
     if agent == "antigravity" or (in_codex if agent == "codex" else in_claude)(folder):
         return ""  # antigravity gets the folder as trusted in its own settings of the run
     program, answer = ("Codex", "Yes, continue") if agent == "codex" else ("Claude Code", "Yes, I trust this folder")
-    return (f"is not trusted yet in {program}. The owner does this once: `cd {folder} && {agent}`, answer \"{answer}\", "
+    return (f"is not trusted yet in {program}. The owner does this once: `cd {shlex.quote(str(folder))} && {agent}`, answer \"{answer}\", "
             "leave (/exit) — and repeat the start")

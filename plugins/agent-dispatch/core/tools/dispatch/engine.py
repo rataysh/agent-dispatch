@@ -19,17 +19,19 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import address  # noqa: E402
 import personal  # noqa: E402
 import switch  # noqa: E402
 import workshop  # noqa: E402
 
-MARK = "engine.json"  # in the root of the engine and of every copy of it: {"home", "version", "personal"}
+MARK = "engine.json"  # in the root of the engine and of every copy of it: {"home", "version", "build", "personal"}
 STATE = f"~/.local/state/{workshop.BASE}-plugin"
 COPIES = f"~/agent-copies/{workshop.BASE}-plugin"
 HOME = f"~/{workshop.BASE}"
@@ -71,21 +73,28 @@ def git(root: Path, *args: str) -> str:
 
 
 def home_dir(engine: Path) -> Path:
-    """The personal folder: named explicitly, the one used before, the usual one."""
-    named = os.environ.get("AGENT_DISPATCH_HOME") or (info(engine) or {}).get("home")
-    usual = Path(HOME).expanduser()
-    if not named and (usual / "tools/dispatch").exists():  # a copy of the repository, from before the plugin
-        usual = usual.with_name(usual.name + "-personal")
-    return Path(named).expanduser() if named else usual
+    """The personal folder: named explicitly, the one used before, a new one at the usual place. A folder that is already there is somebody's:
+    code from it would run, so it is taken only when the person names it."""
+    if named := os.environ.get("AGENT_DISPATCH_HOME") or (info(engine) or {}).get("home"):
+        return Path(named).expanduser()
+    usual, n = Path(HOME).expanduser(), 1
+    free = usual
+    while os.path.lexists(free):
+        free, n = usual.with_name(f"{usual.name}-personal" + (f"-{n}" if n > 1 else "")), n + 1
+    return free
 
 
 def put(path: Path, data: bytes, mode: int | None = None) -> None:
     """Atomically: a hook may be reading this very file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if not (path.is_file() and path.read_bytes() == data):
-        tmp = path.with_name(path.name + ".new")
-        tmp.write_bytes(data)
-        tmp.replace(path)
+        tmp = path.with_name(f".{path.name}.{secrets.token_hex(8)}.new")
+        try:
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o666), "wb") as f:  # never through somebody's link
+                f.write(data)
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
     if mode is not None:
         path.chmod(mode)
 
@@ -106,14 +115,21 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
                            ("core.hooksPath", "/dev/null"), ("core.excludesFile", "/dev/null"), ("remote.origin.url", str(engine)), ("remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")):
             git(engine, "config", key, value)
     was, home = info(engine) or {}, home_dir(engine)
+    listed = home / "repos.json"
+    if listed.is_file() and (why := address.refusal_of_list(listed.read_text(encoding="utf-8", errors="replace"))):  # before the engine's history has it
+        raise Refused(f"{listed}: {why}")
+    if not was and not os.path.lexists(home):
+        workshop.private(home)
     for name, text in FIRST.items():
         if not (home / name).exists() and (fresh or not was):
             put(home / name, text.encode())
+    if not was and home.is_dir():  # remembered at once: a start that breaks off does not look for another folder next time
+        put(engine / MARK, (json.dumps({"home": str(home)}) + "\n").encode())
     if not home.is_dir():
         raise Refused(f"the personal folder {home} is gone: put it back, or name another one in AGENT_DISPATCH_HOME")
     have = [p for p in git(engine, "ls-files", "-z").split("\0") if p]
     if source:
-        core = {p.relative_to(source).as_posix(): p for p in source.rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.relative_to(source).parts[0] != "prebuilt"}
+        core = personal.tool(source)
     else:
         core = {rel: engine / rel for rel in have if rel not in (*was.get("personal", []), MARK, workshop.FILE, "CLAUDE.md")}
     mine = {rel: p for rel, p in personal.files(home).items() if rel not in core}
@@ -128,7 +144,7 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
     copies = Path(os.environ.get("UML_WORKTREES") or own.get("copies") or COPIES).expanduser()
     hub = {"name": switch.PLUGIN, **own, "state": str(engine.parent), "copies": str(copies)}
     put(engine / workshop.FILE, (json.dumps(hub, ensure_ascii=False, indent=2) + "\n").encode())
-    mark = {"home": str(home), "version": version or was.get("version", ""), "personal": sorted(mine), "rules": base}
+    mark = {"home": str(home), "version": version or was.get("version", ""), "build": personal.build_of(source) if source else was.get("build", ""), "personal": sorted(mine), "rules": base}
     put(engine / MARK, (json.dumps(mark, ensure_ascii=False, indent=2) + "\n").encode())
     for rel in set(have) - {*core, *mine, MARK, workshop.FILE, "CLAUDE.md"}:
         (engine / rel).unlink(missing_ok=True)
@@ -237,9 +253,18 @@ def appoint(state: Path, session: str, cwd: str | None, program: str) -> str:
     import dispatch_core as core
     engine, source = state / "core", workshop.HUB
     core.Paths(state=state, hub=engine).ensure()
+    first = not info(engine)
     sync(engine, source, version_of(source))
     core.write_dispatcher(core.Paths(state=state, hub=engine), session, cwd)
-    return words(engine, program, source)
+    return words(engine, program, source) + (skipped(engine) if first else "")
+
+
+def skipped(engine: Path) -> str:
+    usual, home = Path(HOME).expanduser(), Path((info(engine) or {}).get("home") or "/")
+    if home == usual or not home.name.startswith(usual.name + "-personal"):
+        return ""
+    return (f"Tell the person: {usual} was already there and is not touched, their folder is {home}. If the old one is theirs, from an earlier installation: "
+            f"a new chat started once as `AGENT_DISPATCH_HOME={usual} claude` (or codex) and appointed the dispatcher takes it.\n")
 
 
 def main(argv: list[str]) -> int:
@@ -249,7 +274,7 @@ def main(argv: list[str]) -> int:
         if os.environ.get("UML_ROLE") or os.environ.get("CLAUDE_CODE_SESSION_ID") or switch.off(state_dir()):
             print(switch.HOW if switch.off(state_dir()) else "engine: only the person appoints the dispatcher, with the plugin's command", file=sys.stderr)
             return 1
-        print(appoint(state_dir(), os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or "codex", os.getcwd(), "codex"))
+        print(appoint(state_dir(), os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or f"codex-{secrets.token_hex(8)}", os.getcwd(), "codex"))
         return 0
     try:
         data = json.load(sys.stdin) if not sys.stdin.isatty() else {}
@@ -259,7 +284,8 @@ def main(argv: list[str]) -> int:
         if argv[:1] == ["refresh"]:
             personal.settle(data.get("cwd"))
             engine, source = state_dir() / "core", workshop.HUB
-            if (info(engine) or {}).get("version") != version_of(source):
+            have = info(engine) or {}
+            if (have.get("version"), have.get("build")) != (version_of(source), personal.build_of(source)):
                 sync(engine, source, version_of(source))
             return 0
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
