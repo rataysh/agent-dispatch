@@ -112,6 +112,18 @@ class TestResearch(Start):
             with self.assertRaisesRegex(core.DispatchError, "nothing to merge"):
                 core.cmd_merge(self.sh, self.paths, run["run_id"])
 
+    def test_codex_reads_its_copy_and_git_even_inside_the_state_folder(self):
+        """The person may keep copies there: what is closed around them must not close them."""
+        self.copy = self.paths.state / "copies/one"
+        self.copy.mkdir(parents=True)
+        (self.copy / ".git").write_text(f"gitdir: {self.paths.state}/clones/x/.git/worktrees/one\n")
+        (self.paths.state / "clones").mkdir()
+        self.sh.wt_path = str(self.copy)
+        _, _, argv = self.launch("codex", "research")
+        rights = next(w for w in argv if w.startswith("permissions.reader="))
+        for path, how in ((self.paths.state / "copies", "deny"), (self.copy, "write"), (self.paths.state / "clones", "deny"), (self.paths.state / "clones/x/.git", "read")):
+            self.assertIn(f'"{path}"="{how}"', rights)
+
     def test_antigravity_stays_in_the_sandbox(self):
         run, _, argv = self.launch("antigravity", "research")
         data = json.loads(Path(self.value(argv, "--settings")).read_text())

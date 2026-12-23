@@ -1,6 +1,6 @@
 # plugin — the plugin for Claude Code and Codex, built from this repository
 
-`python3 tools/plugin/build.py` makes `.claude-plugin/marketplace.json` and `plugins/agent-dispatch/` in the root of this repository. They are committed: people install the plugin straight from the git server. Do not edit them by hand. `build.py --check` and the test say when they are older than the sources. Nothing is sent anywhere.
+`python3 tools/plugin/build.py` makes `.claude-plugin/marketplace.json` and `plugins/agent-dispatch/` in the root of this repository. They are committed: people install the plugin straight from the git server. Do not edit them by hand. A source file git does not have stops the build: `git add` it first. `build.py --check` and the test say when they are older than the sources. Nothing is sent anywhere.
 
 `build.py <folder> [--with retro] [--with binary]` makes the same catalogue elsewhere, for example in `dist/` (git does not have it), if needed with `retro` and a built `agent-term` for this machine.
 

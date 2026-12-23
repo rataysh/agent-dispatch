@@ -67,6 +67,22 @@ class GitGuardTests(HookCase):
         sh(repo, "git", "add", ".env.example", "library.js")
         self.assertIsNone(self.bash("git commit -m x", cwd=repo))
 
+    def test_a_forbidden_file_with_a_name_git_quotes(self):
+        repo = git_repo(self.tmp / "r")
+        for name in ("clés/.env", "a\nb/release.keystore"):
+            with self.subTest(name=name):
+                (repo / name).parent.mkdir()
+                (repo / name).write_text("x\n")
+                sh(repo, "git", "add", "-f", name)
+                self.assertIn("a key", self.bash("git commit -m x", cwd=repo) or "")
+                sh(repo, "git", "rm", "--cached", "-q", name)
+
+    def test_no_advice_that_writes_over_an_ignored_file(self):
+        for cmd in ("git push --force", "git push origin +main", "git reset --hard origin/main"):
+            said = self.bash(cmd)
+            self.assertNotIn("pull", said, cmd)
+            self.assertIn("git status --ignored", said, cmd)
+
     def test_removing_a_forbidden_file_passes(self):
         repo = git_repo(self.tmp / "r")
         (repo / ".env").write_text("x\n")

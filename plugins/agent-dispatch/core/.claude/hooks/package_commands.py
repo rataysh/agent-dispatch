@@ -1,6 +1,11 @@
 """What a command of npm, pnpm, yarn, bun or npx runs and whether it may send something out. Not a hook itself: publish_commands.py asks."""
 import os
+from pathlib import Path
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from shell_lines import commands, no_redirects  # noqa: E402
 
 ALIASES = {"firebase-tools": "firebase", "netlify-cli": "netlify"}  # npm package → its command
 RUNNERS = ("npx", "bunx", "pnpx")
@@ -34,6 +39,11 @@ OPTIONS = {"npm": ({"--prefix", "-C", "-w", "--workspace", "--registry"}, {"-s",
            "bun": ({"--cwd", "--filter", "-F"}, {"--silent", "--bun", "--if-present", "--help", "-h"}),
            "npx": ({"-p", "--package", "--prefix", "-w", "--workspace"}, {"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--bun"})}
 NOT_KNOWN = "?"
+READERS = {"cat", "head", "tail", "less", "bat", "grep", "egrep", "rg", "sed", "awk", "wc", "nl", "ls", "diff", "git", "stat", "file", "chmod"}
+# Programs of the system in the line of npx -c '…': npx adds nothing to them, so they are judged as outside of it
+OF_THE_SYSTEM = READERS | {"cd", "pushd", "echo", "printf", "true", "false", "pwd", "test", "[", "[[", "for", "do", "done", "fi", "exit", "export", "sleep", "date", "sort",
+                           "uniq", "cut", "tr", "jq", "cp", "mv", "rm", "mkdir", "rmdir", "touch", "ln", "tar", "zip", "corepack"}
+INTERPRETER = re.compile(r"(python|node|deno|bun|ruby|perl|php|osascript)[\d.]*$")
 
 
 def manager_of(word: str) -> str:
@@ -115,6 +125,37 @@ def script_of(argv: list[str]) -> str:
     return first if sure and name != "npm" and first not in SAFE | EXEC | {"publish", "unpublish"} else ""
 
 
+def call_lines(words: list[str], name: str) -> tuple[list[str], list[str]]:
+    """(the shell lines given to exec itself: -c '…', --call='…'; the other words). After the tool the same letter is the tool's own option; npm takes its options anywhere."""
+    lines, others, i = [], [], 0
+    while i < len(words):
+        flag, eq, value = words[i].partition("=")
+        if words[i] == "--" or name != "npm" and not words[i].startswith("-") and not (i and words[i - 1] in OPTIONS["npx" if name in RUNNERS else name][0]):
+            break
+        if flag == "-c" or len(flag) > 4 and "--call".startswith(flag):  # npm takes a shortened option: --cal
+            lines.append(value if eq else "".join(words[i + 1:i + 2]))
+            i += 1 if eq else 2
+        else:
+            others.append(words[i])
+            i += 1
+    return lines, others + words[i:]
+
+
+def line_out(line: str, judged) -> bool:
+    """Does the line of npx -c '…' run a tool of a package that may send something out: `lerna publish` there is `npx lerna publish`. Commands of
+    package managers, interpreters and closed tools in it are judged apart: publish_commands.shell_lines()."""
+    for argv, _ in commands(line):
+        argv = no_redirects(argv)
+        runs = [argv]
+        if argv and os.path.basename(argv[0]) == "find":
+            runs = [argv[i + 1:] for i, a in enumerate(argv) if a in ("-exec", "-execdir", "-ok", "-okdir")]
+        for run in filter(None, runs):
+            name = os.path.basename(run[0])
+            if not (name in OF_THE_SYSTEM or INTERPRETER.match(name) or manager_of(name) in (*MANAGERS, *RUNNERS)) and npm_out(["npx", "--", *run], judged):
+                return True
+    return False
+
+
 def npm_out(argv: list[str], judged=()) -> str | None:
     """The words of the refusal, "?…" when it is not clear what runs, or None. judged — tools closed_tool() has already looked at."""
     name, own = manager_of(argv[0]), argv[1:]
@@ -135,8 +176,9 @@ def npm_out(argv: list[str], judged=()) -> str | None:
         rest = rest if first == "npm" else next_word(rest, name)[1]
         return npm_out(["yarn", *rest], judged) if rest else None
     if first in EXEC:
-        rest = [a for i, a in enumerate(rest) if not (a.startswith("--call=") or " " in "".join(rest[i + 1:i + 2]) and a in ("-c", "--call")
-                                                      or i and " " in a and rest[i - 1] in ("-c", "--call"))]  # that line is judged apart: shell_lines()
+        lines, rest = call_lines(rest, name)
+        if any(line_out(line, judged) for line in (*lines, *(call_lines(own, name)[0] if name == "npm" else ()))):  # npm --call='…' exec
+            return said
         tool, after, sure = next_word(rest, name)
         if manager_of(tool) in (*MANAGERS, *RUNNERS) and sure:
             return npm_out([tool, *after], judged) if name in RUNNERS or "--" in rest or "--dry-run" not in after else said

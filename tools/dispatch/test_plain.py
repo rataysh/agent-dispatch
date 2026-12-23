@@ -80,6 +80,8 @@ class TestPlain(installed.Installed):
             run = self.start("notes", agent="codex")
         brief = Path(run["brief"]).read_text()
         ours = brief.split("## Your program is codex")[1]
+        self.assertNotIn("problems/", brief.split("## Paths")[1], "its sandbox is closed to the journal")
+        self.assertNotIn("$UML_STATE/problems", ours)
         for wrong in ("Commit to your branch", "Finished — `\"$UML_HUB", "`nothing_to_ship: the work is in the folder`", "write only to your copy", "subagents of this chat"):
             self.assertNotIn(wrong, ours)
         for right in ("no commits", "stronger than what the brief says", "without a line `nothing_to_ship`", "the dispatcher runs the checks and accepts", "write only to the folder"):
@@ -149,6 +151,13 @@ class TestPlain(installed.Installed):
         self.status(lead, state="done", nothing_to_ship="in the folder")
         self.live(*(r for r, _ in runs.values()))
         self.start("notes")  # researchers at work do not hold the folder
+
+    def test_a_claude_researcher_is_not_told_to_change_or_accept(self):
+        run = self.start("notes", role="research")
+        ours = Path(run["brief"]).read_text().split("## The project is an ordinary folder")[1]
+        for wrong in ("you change", "merge", "undo", "commit", "branch"):
+            self.assertNotIn(wrong, ours)
+        self.assertIn("if they are there", ours)
 
     def test_a_copy_that_failed_leaves_nothing(self):
         with mock.patch.object(plain, "changes", lambda *a: {"a.txt": "changed"}), self.assertRaisesRegex(core.DispatchError, "was changing"):

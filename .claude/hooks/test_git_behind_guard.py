@@ -118,6 +118,37 @@ class GitBehindGuardTests(HookCase):
         self.assertIsNone(self.ask())
         self.assertEqual((self.mine / "start").read_text(), "changed\n")
 
+    def test_advice_never_costs_an_ignored_file(self):
+        (self.mine / ".git/info/exclude").write_text("*.local*\n")
+        names = ("config.local", "odd.local\n")
+        for name in names:
+            (self.mine / name).write_text("the only copy\n")
+            (self.other / name).write_text("from the server\n")
+        self.someone_pushes()
+        self.commit(self.mine, "mine")  # both sides have commits: git merge --no-overwrite-ignore would not help
+        said = self.ask()
+        self.assertIn("move away config.local, 'odd.local\\n'", said)
+        self.assertNotRegex(said, "rebase|pull|autostash")
+        kept = self.tmp / "kept"
+        kept.mkdir()
+        for name in names:
+            (self.mine / name).rename(kept / name)
+        said = self.ask()
+        (self.mine / "config.local").write_text("the only copy\n")  # the advice is for what the server has now, not later
+        (self.mine / "config.local").unlink()
+        self.commit(self.other, "later.local.txt", "from the server\n")
+        sh(self.other, "git", "push", "origin", "HEAD:main")
+        (self.mine / "later.local.txt").write_text("the only copy\n")
+        subprocess.run(said.split("repeat the commit: ")[1], shell=True, check=True, capture_output=True, cwd=self.tmp)
+        self.assertEqual((self.mine / "later.local.txt").read_text(), "the only copy\n")
+        self.assertEqual((self.mine / "config.local").read_text(), "from the server\n")
+
+    def test_no_command_when_it_is_not_known_what_is_in_the_way(self):
+        self.someone_pushes()
+        said = self.ask("git --git-dir 'my copy/.git' --work-tree='my copy' commit", cwd=self.tmp)
+        self.assertIn("git status --ignored", said)
+        self.assertNotRegex(said, "rebase|pull")
+
     def test_strange_input_passes(self):
         self.assert_fails_closed()
 

@@ -7,6 +7,8 @@ checked in the repository where it will run (``cd``, ``-C``, ``--git-dir`` are f
 - a merge under way that brings the upstream in;
 - ``git pull … && git commit`` in one repository, joined only by ``&&`` and without ``$(…)`` between: no commit follows a failed pull.
 No upstream, detached HEAD, no network, no answer in time — the commit passes.
+The command in the refusal must not cost a file: a pull, a rebase and a real merge write over a file git ignores, and it may be the only copy.
+So local files in the way are named instead of a command, and the command brings in exactly the commit they were compared with.
 """
 import os
 from pathlib import Path
@@ -108,6 +110,24 @@ def lag(repo: list[str]) -> tuple[str, str, int]:
     return branch, upstream, behind
 
 
+def what_to_do(repo: list[str], upstream: str) -> str:
+    import main_copy
+    look = "look which files git ignores here (`git status --ignored`), move away those the server has too, then bring its commits in and repeat the commit"
+    if any(a.startswith(("--git-dir", "--work-tree")) for a in repo):
+        return look
+    try:
+        import dispatch_core as core
+        top, tip = git(repo, "rev-parse", "--show-toplevel"), git(repo, "rev-parse", f"{upstream}^{{commit}}")
+        lost = main_copy.in_the_way(core.Shell(), top, tip)
+    except Exception:  # noqa: BLE001  not known what is in the way — no command that could write over it
+        return look
+    if lost:
+        return (f"First move away {', '.join(map(main_copy.git_names.shown, lost[:5]))}{f' and {len(lost) - 5} more' if len(lost) > 5 else ''}: git does not have what lies here "
+                "and would write over it. Then repeat the commit")
+    # directoryRenames: git must not move a new file to a place nobody has looked at
+    return f"Catch up and repeat the commit: {shlex.join(['git', *repo, '-c', 'merge.directoryRenames=false', 'rebase', '--autostash', tip])}"
+
+
 def decide(data: dict) -> str | None:
     for repo in commits(data):
         try:
@@ -116,7 +136,7 @@ def decide(data: dict) -> str | None:
             continue
         if behind and not catching_up(repo, upstream):
             return (f"commit stopped, the base is old: {branch} is {behind} commit(s) behind {upstream}, the push would be rejected. "
-                    f"Pull and repeat the commit: {shlex.join(['git', *repo, 'pull', '--rebase', '--autostash'])}")
+                    + what_to_do(repo, upstream))
     return None
 
 

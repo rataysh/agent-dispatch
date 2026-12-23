@@ -2,16 +2,14 @@
 """The dispatcher installed as a plugin: where the tool ends and the person's own begins.
 
 - The tool comes with the plugin; its folder changes with every version.
-- The personal folder, HOME (AGENT_DISPATCH_HOME): the list of projects, rules, backlog, cards. Git is not needed there.
-  Its own hub.json may name the state (`state`), the agents' copies (`copies`), words of the person's language and publishing places. A chat
-  opened in a folder with such a file, or below it, works with that folder and that state. The first time the person names the folder
-  themselves: AGENT_DISPATCH_HOME=<folder>; a hub.json that came with someone's repository means nothing (personal.own_state).
+- The personal folder, HOME (AGENT_DISPATCH_HOME): the list of projects, rules, backlog, cards. Git is not needed there. Its own hub.json may name the
+  state (`state`), the agents' copies (`copies`), words of the person's language and publishing places. A chat opened in it or below works with it. The first
+  time the person names it: AGENT_DISPATCH_HOME=<folder>; a hub.json that came with someone's repository means nothing (personal.own_state).
 - The engine, `<state>/core`: a service git repository made of the two. All the rest of the code sees in it an ordinary workshop:
   cards come from its origin/main, an agent's copy is its worktree — so a running agent keeps its own version through an update.
   Its origin is itself: there is no outside address, the personal cannot be pushed anywhere by mistake. It can be made again.
 
-    engine.py claim [codex]    # UserPromptSubmit of the plugin: the person appoints this chat the dispatcher
-    engine.py appoint          # the same from a Codex chat whose hooks are not approved
+    engine.py claim [codex]    # UserPromptSubmit of the plugin: this chat becomes the dispatcher; `appoint` — from a Codex chat whose hooks are not approved
     engine.py refresh          # the dispatcher's chat has started: put this version of the tool into the engine
 """
 from __future__ import annotations
@@ -27,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import address  # noqa: E402
+import git_names  # noqa: E402
 import personal  # noqa: E402
 import switch  # noqa: E402
 import workshop  # noqa: E402
@@ -126,7 +125,10 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
         put(engine / MARK, (json.dumps({"home": str(home)}) + "\n").encode())
     if not home.is_dir():
         raise Refused(f"the personal folder {home} is gone: put it back, or name another one in AGENT_DISPATCH_HOME")
-    have = [p for p in git(engine, "ls-files", "-z").split("\0") if p]
+    try:  # exact names: by this list files are removed
+        have = git_names.listed(engine, "ls-files", "-z", timeout=60)
+    except git_names.Unclear as e:
+        raise Refused(f"git ls-files in {engine}: {address.hide(str(e))[-300:]}") from e
     if source:
         core = personal.tool(source)
     else:

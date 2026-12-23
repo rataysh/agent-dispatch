@@ -26,11 +26,14 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import hooklib  # noqa: E402
+import hooklib  # noqa: E402  puts tools/dispatch on the path
+import git_names  # noqa: E402
 from secret_search import KEY_FILES  # noqa: E402
 
 REMOTE = re.compile(r"^(origin(/.*)?|.*@\{(u|upstream)\}|FETCH_HEAD)$")
 FORBIDDEN = re.compile(rf"(^|/)(Library|Temp|node_modules)/|{KEY_FILES.pattern}")
+# a pull, a rebase and a real merge write over a file git ignores
+CATCH_UP = "bring the server's commits in (first move away local files that git ignores and the server has: `git status --ignored`)"
 GIT_ENV = re.compile(r"(?:^|[\s;&|(])GIT_(?:CONFIG\w*|DIR|WORK_TREE)=")  # settings and folders of git past its flags
 MARKER = re.compile(r"^\+(<{7}|>{7}) ", re.M)
 SOURCE = re.compile(r"remote\.origin\.(?:(?:push)?url|fetch)(?:=|$)|url\..*\.(?:push)?insteadof(?:=|$)", re.I)  # where origin leads
@@ -71,10 +74,10 @@ def short_flags(args: list[str], takes_value: str = "") -> set[str]:
 
 def push_problem(args: list[str]) -> str | None:
     if any(a.startswith(("--force", "--mirror")) for a in args) or "f" in short_flags(args, "o"):
-        return "do not force-push, it erases the work of others: `git pull --rebase`, then a plain push"
+        return f"do not force-push, it erases the work of others: {CATCH_UP}, then a plain push"
     refs = [a for a in args if not a.startswith("-")][1:]
     if any(r.startswith("+") for r in refs):
-        return "do not push `+branch`, it is a force-push: `git pull --rebase`, then a plain push"
+        return f"do not push `+branch`, it is a force-push: {CATCH_UP}, then a plain push"
     delete = "--delete" in args or "d" in short_flags(args, "o")
     if any(r.removeprefix("refs/heads/") == "main" and delete or r in (":main", ":refs/heads/main") for r in refs):
         return "deleting main on origin is forbidden"
@@ -180,21 +183,29 @@ def foreign_problem(sub: str, args: list[str], repo: Path, env) -> str | None:
     return None
 
 
+def listed(repo: Path, *args: str) -> list[str]:
+    """Exact names: git quotes a name that is not ASCII, and the ending of a file with keys would not be seen. No answer — nothing, as with git()."""
+    try:
+        return git_names.listed(repo, *args, timeout=10)
+    except git_names.Unclear:
+        return []
+
+
 def commit_problem(args: list[str], repo: Path, added: list[str]) -> str | None:
     """What this commit would take: the index, plus `git add` of the same line and `commit -a`."""
     everything = "a" in short_flags(args, COMMIT_VALUE) or "--all" in args
-    names = git(repo, "diff", "--cached", "--name-only", "--diff-filter=d").splitlines()
+    names = listed(repo, "diff", "--cached", "--name-only", "--diff-filter=d", "-z")
     text = git(repo, "diff", "--cached", "-U0")
     if added or everything:
         paths = [] if everything else ["--", *[a for a in added if not a.startswith("-")]]
-        names += git(repo, "diff", "--name-only", "--diff-filter=d", *paths).splitlines()
+        names += listed(repo, "diff", "--name-only", "--diff-filter=d", "-z", *paths)
         names += [a for a in added if not a.startswith("-")]
         if added:
-            names += git(repo, "ls-files", "--others", "--exclude-standard", *paths).splitlines()
+            names += listed(repo, "ls-files", "-z", "--others", "--exclude-standard", *paths)
         text += "\n" + git(repo, "diff", "-U0", *paths)
     bad = sorted({n for n in names if FORBIDDEN.search(n + "/" if (repo / n).is_dir() else n)})
     if bad:
-        return f"the commit has {', '.join(bad[:5])}: a cache, dependencies or a key. Take it out: `git restore --staged <path>`"
+        return f"the commit has {', '.join(map(git_names.shown, bad[:5]))}: a cache, dependencies or a key. Take it out: `git restore --staged <path>`"
     if MARKER.search(text):
         return "the commit has conflict markers (<<<<<<<, >>>>>>>): resolve the conflict first"
     return None
@@ -233,7 +244,7 @@ def decide(data: dict) -> str | None:
         if apart and (why := foreign_call(argv, sub, args, data)) or apart == "UML_REPO" and (why := foreign_problem(sub, args, repo, os.environ)):
             return why
         if sub == "reset" and "--hard" in flags and any(REMOTE.match(a) for a in flags):
-            return "`reset --hard origin` erases commits and changes: `git pull --rebase` or a separate `git revert`"
+            return f"`reset --hard origin` erases commits and changes: {CATCH_UP}, or a separate `git revert`"
         if sub == "add":
             added += args
         if sub == "commit" and (why := commit_problem(flags, repo, added)):

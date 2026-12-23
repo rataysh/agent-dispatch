@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402
-from package_commands import MANAGERS, RUNNERS, manager_of, npm_out, script_of, tool_name, unwrapped  # noqa: E402
+from package_commands import INTERPRETER, MANAGERS, READERS, RUNNERS, call_lines, manager_of, npm_out, script_of, tool_name, unwrapped  # noqa: E402
 
 SAFE_FLAGS = {"--version", "-v", "--help", "-h", "--dry-run"}
 DEPLOYERS = ("wrangler", "vercel", "netlify", "firebase")  # closed even when no project describes them
@@ -16,7 +16,6 @@ VERCEL_VALUE = {"--cwd", "--token", "-t", "--scope", "-S", "--team", "-T", "--lo
 VERCEL_WORK = {"dev", "build", "env", "login", "logout", "whoami", "ls", "list", "inspect", "logs", "link", "pull", "init", "help", "domains",
                "dns", "certs", "teams", "switch", "project", "projects", "git", "open", "bisect", "telemetry"}  # any other word deploys
 FIREBASE_LOOK = (":list", ":open", ":get")
-READERS = {"cat", "head", "tail", "less", "bat", "grep", "egrep", "rg", "sed", "awk", "wc", "nl", "ls", "diff", "git", "stat", "file", "chmod"}
 WRAPPERS = {"arch", "setsid", "xargs", "script", "find", "parallel"}
 NOT_RUN = {"install", "i", "add", "ci", "ls", "list", "view", "info", "show", "outdated", "update", "up", "why", "explain",
            "remove", "uninstall", "rm", "audit"}  # npm install wrangler — a package name, not a run
@@ -24,7 +23,6 @@ NOT_RUN = {"install", "i", "add", "ci", "ls", "list", "view", "info", "show", "o
 
 # A way past the project's own command. Reading and searching the code never matches: the command must be able to send.
 SENDERS = {"curl", "wget", "http", "https", "xh", "curlie"}
-INTERPRETER = re.compile(r"(python|node|deno|bun|ruby|perl|php|osascript)[\d.]*$")
 INLINE = re.compile(r"-[A-Za-z]*[ceEr]|--eval|--print|-p|eval")
 NET = re.compile(r"urllib|requests|httpx|aiohttp|http\.client|api\.http|urlopen|fetch\s*\(|axios|https?\.request|Net::|LWP|socket"
                  r"|subprocess|os\.(?:system|popen)|child_process|curl")
@@ -182,14 +180,18 @@ def channel(argv: list[str], cwd: Path, book) -> str | None:
     return script_place(rules, argv, words, cwd)
 
 
-def shell_lines(argv: list[str], cwd: Path) -> list[tuple[list[str], Path]]:
-    """The command itself and the line inside npx -c '…', npm exec --call '…'."""
+def shell_lines(argv: list[str], cwd: Path, depth: int = 0) -> list[tuple[list[str], Path]]:
+    """The command itself and what the line inside npx -c '…', npm exec --call '…' runs, however deep."""
     out = [(argv, cwd)]
-    if os.path.basename(argv[0]) in (*RUNNERS, *MANAGERS):
-        for i, a in enumerate(argv[:-1]):
-            if a in ("-c", "--call") and " " in argv[i + 1]:
-                out += hooklib.commands(argv[i + 1], cwd)
-        out += [c for a in argv if a.startswith("--call=") for c in hooklib.commands(a[7:], cwd)]
+    if depth > 4:
+        return out
+    for i in range(len(argv)) if os.path.basename(argv[0]) in WRAPPERS else (0,):
+        own = unwrapped(argv[i:])
+        if manager_of(own[0]) in (*RUNNERS, *MANAGERS):  # npm: its options are taken from anywhere, so nothing is missed in npx npm exec -c '…'
+            lines = [line for line in call_lines([a for a in own[1:] if a != "--"], "npm")[0] if " " in line]
+            lines += [line for line in call_lines(own[1:], manager_of(own[0]))[0] if " " not in line]  # a single word may be the tool's own: jest -c vercel
+            out += [c for line in lines for argv, where in hooklib.commands(line, cwd) for c in shell_lines(argv, where, depth + 1)]
+            break
     return out
 
 

@@ -255,6 +255,19 @@ class RemoveTests(GcBase):
         self.assertEqual((kept / 'studio.sqlite').read_text(), 'database')
         self.assertIn(str(kept), out)
 
+    def test_a_name_with_a_line_break_is_not_taken_for_its_neighbour(self):
+        path = self.copy('breaks')
+        (path / 'Recordings').mkdir()
+        (self.repo / '.git/info/exclude').write_text('*.clip*\n')
+        for name in ('a.clip\r', 'a.clip\n', 'b.clip\r\n'):
+            (path / name).write_text('only here' if name == 'a.clip\r' else 'same')
+        for name in ('a.clip\n', 'b.clip\n'):
+            (self.repo / name).write_text('same')
+        code, out = self.gc('--apply')
+        self.assertEqual(code, 0, out)
+        kept = self.state / 'kept/breaks'
+        self.assertEqual({p.name: p.read_text() for p in kept.iterdir()}, {'a.clip\r': 'only here', 'b.clip\r\n': 'same'})
+
     def test_cache_of_the_site_tool_does_not_hold(self):
         """Wrangler leaves .wrangler/ after a site upload: with the real .gitignore the copy goes, nothing is saved."""
         real = Path(__file__).resolve().parents[2] / '.gitignore'

@@ -20,6 +20,9 @@ import sys
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tools/dispatch"))
+import git_names  # noqa: E402
+
 PARTS = Path(__file__).resolve().parent / "parts"
 SUFFIX = ".in"
 NAME = "agent-dispatch"
@@ -85,8 +88,25 @@ def read(rel: str) -> str:
 
 def known() -> list[str]:
     """Files git has here: something lying around does not get into the plugin."""
-    out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-z"], check=True, capture_output=True, text=True).stdout
-    return [rel for rel in out.split("\0") if rel and (REPO / rel).is_file()]
+    return [rel for rel in listed() if (REPO / rel).is_file()]
+
+
+def listed(*args: str) -> list[str]:
+    try:
+        return git_names.listed(REPO, "ls-files", "-z", *args)
+    except git_names.Unclear as e:
+        raise Refused(f"git did not list the files: {e}") from e
+
+
+def goes_in(rel: str, core: tuple[str, ...] = CORE) -> bool:
+    return (rel.startswith(core) or rel in FILES or rel == "README.md") and not SKIP.search(rel)
+
+
+def require_all_in_git(core: tuple[str, ...]) -> None:
+    """A new file git does not know yet would be left out in silence, and a new part would get in past git. What .gitignore names is not counted; a personal list of exceptions is no excuse."""
+    around = [rel for rel in listed("--others", "--exclude-per-directory=.gitignore") if goes_in(rel, core) or rel.startswith(("tools/plugin/", ".claude/skills/")) and not SKIP.search(rel)]
+    if around:
+        raise Refused(f"git does not have {', '.join(map(git_names.shown, around[:5]))}{f' and {len(around) - 5} more' if len(around) > 5 else ''}: `git add` what belongs here, move the rest away, and repeat")
 
 
 def clear(dest: Path) -> None:
@@ -124,12 +144,13 @@ def links(plugin: Path) -> None:
 
 def build(dest: Path, extra: tuple[str, ...] = ()) -> Path:
     """The plugin's folder inside the catalogue dest."""
+    core = (*CORE, *(("tools/retro/",) if "retro" in extra else ()))
+    require_all_in_git(core)
     clear(dest)
     manifest = json.loads((PARTS / "plugin.json.in").read_text(encoding="utf-8"))
     plugin = dest / "plugins" / NAME
-    core = (*CORE, *(("tools/retro/",) if "retro" in extra else ()))
     for rel in known():
-        if (rel.startswith(core) or rel in FILES or rel == "README.md") and not SKIP.search(rel):
+        if goes_in(rel, core):
             target = plugin / place(rel)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(REPO / rel, target)
@@ -171,7 +192,6 @@ def stale() -> list[str]:
 
 def binary(plugin: Path) -> None:
     """A built agent-term, only for the machine it is built on. A separate build: the ordinary one holds paths of the builder's home folder."""
-    sys.path.insert(0, str(REPO / "tools/dispatch"))
     import terminals
     program = terminals.cargo()
     if not program:

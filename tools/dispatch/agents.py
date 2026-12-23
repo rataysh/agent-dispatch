@@ -79,7 +79,7 @@ GUEST_NOTE = """
 ## The project lives in someone else's work repository, you are a guest in it
 
 - The working folder is {cwd}; repository `{name}` is inside the workshop's copy `{worktree}`: `{copy}`, the project's folder is `{where}`. The project's card and notes are in the workshop: `{notes}/`, read-only.
-- The rules of that repository come before the workshop's habits: read its `CLAUDE.md`, `CONTRIBUTING`, the rules of branches and commits. Language, form of commit messages, signatures and git hooks are its own; in text for it do not mention the workshop, the run or the owner.
+- The rules of that repository come before the workshop's habits: read, if they are there, its `CLAUDE.md`, `CONTRIBUTING`, the rules of branches and commits. Language, form of commit messages, signatures and git hooks are its own; in text for it do not mention the workshop, the run or the owner.
 - Add nothing of your own: no `CLAUDE.md`, no `PROJECT.md`, no notes, settings or journals — only what the task is about.
 - Commit only in `{copy}` (`git -C {copy} …`), on branch `{branch}`. `dispatch merge` sends it: the checks and a push to `{remote}`; a person merges it into `{trunk}` with a pull request. Everywhere in the brief "merge into main" means this. `shipped:` is the branch's commit. Remarks from the pull request are new commits and `dispatch merge` again; what was sent is not rewritten.
 - The code, its pieces, logs and names from it go nowhere but its own `origin`: no pages, no gists, no outside sites or models; in a search — only general questions.
@@ -90,7 +90,7 @@ PLAIN_NOTE = """
 ## The project is an ordinary folder without a git server
 
 - The working folder is the project itself, `{path}`: you change the person's real files, there is no separate copy. Write only inside it; read freely.
-- Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, read-only.
+- Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, if they are there, read-only.
 - A snapshot was taken before you started: `dispatch undo {run}` brings the folder back. Make no backup copies of your own, no `git init`, no commits; do not push, whatever remotes it has.
 {end}
 """
@@ -110,9 +110,42 @@ COPY_NOTE = """
 """
 
 
+# A researcher sends nothing: the notes above tell of branches, commits and merging, and it would get two opposite orders
+READ_REPO = """
+## The project lives in another repository, you only read it
+
+- The working folder is {cwd}; the project's repository `{name}` is inside the workshop's copy `{worktree}`: `{copy}`, the project's folder is `{where}`, its git history included. The card: `{card}`.
+- Rules, if they are there: `CLAUDE.md` in the root of that repository and in the project's folder. They add to the workshop's rules.
+- Change nothing in either repository: your report and status lie outside of them.
+- Your opinion is independent: do not look for reports, briefs and statuses of other agents.
+"""
+READ_GUEST = """- It is someone else's work repository. The code, its pieces, logs and names from it go nowhere: no pages, no gists, no outside sites or models; in a search — only general questions.
+"""
+READ_PLAIN = """
+## The project is an ordinary folder, you only read it
+
+- The working folder is the project itself, `{path}`: these are the person's real files, change nothing in it.
+- Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, if they are there.
+- Your opinion is independent: do not look for reports, briefs and statuses of other agents.
+"""
+
+
+def read_note(run: dict) -> str:
+    if run.get("plain"):
+        return READ_PLAIN.format(path=run["cwd"], worktree=run["worktree"], project=run["project"])
+    if not run.get("repo"):
+        return ""
+    guest = run.get("guest")
+    return READ_REPO.format(cwd=f"`{run['cwd']}`" if run.get("cwd") else "the root of the workshop's copy", worktree=run["worktree"], name=run["repo"]["name"],
+                            copy=Path(run["repo_copy"]).relative_to(run["worktree"]).as_posix(), where=run["where"],
+                            card=f"{run['notes'] if guest else run['where']}/PROJECT.md") + (READ_GUEST if guest else "")
+
+
 def repo_note(run: dict) -> str:
     if run.get("disposable"):
         return COPY_NOTE.format(**run["disposable"], worktree=run["worktree"], project=run["project"])
+    if run["role"] == "research":
+        return read_note(run)
     if run.get("plain"):
         return PLAIN_NOTE.format(path=run["cwd"], worktree=run["worktree"], project=run["project"], run=run["run_id"],
                                  end=PLAIN_END if run.get("agent", "claude") == "claude" else PLAIN_END_OTHERS)
@@ -198,13 +231,17 @@ OPEN_FILES = (" The folders of briefs, reports and statuses are closed to you be
 
 
 def closed_reading(run: dict) -> list[str]:
-    """Codex reads the whole disk by default. The researcher of a copy is independent: its sandbox does not see what other
-    agents wrote or were told (the state folder but for its own brief and the rules) and the recorded chats of the programs. No --sandbox here: with it Codex ignores the profile."""
+    """Codex reads the whole disk by default. A researcher is independent: its sandbox does not see what other agents wrote or were told
+    (the state folder but for its own brief and the rules) and the recorded chats of the programs. The rest stays readable, the project's
+    git data too. No --sandbox here: with it Codex ignores the profile."""
     state, home = Path(run["status_file"]).parent.parent, Path.home()
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
     claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
     others = sorted({*CLOSED, *(p.name for p in state.iterdir() if p.is_dir())} - {"core"})
-    rules = {**{str(p): "deny" for p in (*(state / n for n in others), codex / "sessions", claude / "projects", home / ".gemini/antigravity-cli/brain")},
+    closed = [*(state / n for n in others), codex / "sessions", claude / "projects", home / ".gemini/antigravity-cli/brain"]
+    store = git_store(run)
+    needed = {run["worktree"]: "write", **({str(store[1]): "read"} if store else {})}  # named only when a person keeps copies or repositories in the state folder
+    rules = {**{str(p): "deny" for p in closed}, **{p: how for p, how in needed.items() if any(c in Path(p).parents for c in closed)},
              str(run["brief"]): "read", **{p: "write" for p in own_files(run)}}
     table = ", ".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(how)}" for p, how in rules.items())
     return ["-c", 'default_permissions="reader"', "-c", f'permissions.reader={{extends=":workspace", filesystem={{{table}}}}}']
@@ -218,15 +255,16 @@ def argv(run: dict, settings: Path) -> list[str]:
         # no --permission-mode bypassPermissions and no --add-dir: both show a confirmation screen, the agent hangs
         return ["claude", "--settings", str(settings), "--model", model, "--effort", effort, pointer]
     if agent == "codex":
-        if run.get("disposable"):
+        reads = run["role"] == "research"
+        if reads:
             pointer += OPEN_FILES
         roots = json.dumps([*own_files(run), *git_dirs(run)], ensure_ascii=False)
-        box = closed_reading(run) if run.get("disposable") else ["--sandbox", "workspace-write", "-c", f"sandbox_workspace_write.writable_roots={roots}"]
+        box = closed_reading(run) if reads else ["--sandbox", "workspace-write", "-c", f"sandbox_workspace_write.writable_roots={roots}"]
         # --no-daemon: Codex's shared server does not see this run's UML_*; -a never: a refusal instead of a window
         return ["codex", "--no-daemon", "--model", model, "-c", f'model_reasoning_effort="{effort}"',
                 *box, "--ask-for-approval", "never",
                 "--no-alt-screen",  # agent-term keeps past lines only of the plain view
-                *untrusted_copy(run), *(["--search"] if run["role"] == "research" else []), pointer]
+                *untrusted_copy(run), *(["--search"] if reads else []), pointer]
     own = settings.parent / f"{run['run_id']}-antigravity.json"
     own.write_text(json.dumps(antigravity_settings(run), ensure_ascii=False, indent=2) + "\n")
     # --no-server: Antigravity's shared server does not see UML_*, and the hub's guards would be silent

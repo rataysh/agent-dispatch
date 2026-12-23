@@ -14,6 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dispatch'))
 from cards import FINISHED_RUN_STATES, parse_status, run_waits  # noqa: E402,F401  one list: tools/dispatch/run-states.json
+import git_names  # noqa: E402
 import only_here  # noqa: E402
 import repos  # noqa: E402
 import workshop  # noqa: E402
@@ -72,25 +73,12 @@ def git(repo, *args, check=True, timeout=None):
 
 def list_worktrees(repo):
     """Parse `git worktree list --porcelain`; the first entry is the main checkout."""
-    out = git(repo, 'worktree', 'list', '--porcelain').stdout
-    trees = []
-    for block in out.strip().split('\n\n'):
-        tree = None
-        for line in block.splitlines():
-            key, _, value = line.partition(' ')
-            if key == 'worktree':
-                tree = Worktree(Path(value))
-            elif key == 'HEAD':
-                tree.head = value
-            elif key == 'branch':
-                tree.branch = value.removeprefix('refs/heads/')
-            elif key == 'locked':
-                tree.locked, tree.lock_reason = True, value
-            elif key == 'prunable':
-                tree.prunable = True
-        if tree:
-            trees.append(tree)
-    return trees
+    try:
+        rows = git_names.worktrees(repo)
+    except git_names.Unclear as error:
+        raise RuntimeError(f'git worktree list: {repos.hide(str(error))}')
+    return [Worktree(Path(row['worktree']), head=row.get('HEAD', ''), branch=row.get('branch', '').removeprefix('refs/heads/'), locked='locked' in row,
+                     lock_reason=row.get('locked', ''), prunable='prunable' in row) for row in rows]
 
 
 def pid_alive(pid):
@@ -268,12 +256,14 @@ def judge(main, tree, caller, now, fresh=False, paths=None, nested=False):
     if tree.prunable or not tree.path.is_dir():
         keep.append(Keep.MISSING)
         return
-    status = git(tree.path, 'status', '--porcelain', '-z', '-uall', '--ignored=matching', check=False)
+    try:
+        rows = git_names.listed(tree.path, 'status', '--porcelain', '-z', '-uall', '--ignored=matching')
+    except git_names.Unclear:
+        rows = None
     admin = git_dir(tree)
-    if status.returncode != 0 or admin is None:
+    if rows is None or admin is None:
         keep.append(Keep.BROKEN)
         return
-    rows = [row for row in status.stdout.split('\0') if row]
     ignored = [row[3:] for row in rows if row.startswith('!! ')]
     if len(ignored) != len(rows):
         keep.append(Keep.DIRTY)

@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents  # noqa: E402
 import engine  # noqa: E402
 import gates  # noqa: E402
+import git_names  # noqa: E402
 import launch  # noqa: E402
 import main_copy  # noqa: E402
 import onto_main  # noqa: E402
@@ -353,14 +354,19 @@ MARKS = ("run", "role", "project", "title", "task", "status", "brief", "branch",
 def brief_marks(run: dict, task: str) -> dict:
     """Values of the brief template's marks: one set for lead.md and worker.md (case does not matter)."""
     proj = run["disposable"]["at"] if run.get("disposable") else run["where"] if run.get("repo") else run["cwd"] if run.get("plain") else f"projects/{run['project']}" if run["project"] != "hub" else "the hub root"
-    journal = "$UML_STATE/problems/" if run.get("guest") or run.get("plain") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
+    journal = "" if in_last_message(run) else "$UML_STATE/problems/" if run.get("guest") or run.get("plain") else f"{Path(run['repo_copy']).relative_to(run['worktree'])}/work/problems/" if run.get("repo") else "work/problems/"
     return {"run": run["run_id"], "role": run["role"], "project": run["project"], "title": run["title"],
             "task": task.strip(), "status": run["status_file"], "brief": run["brief"], "branch": run["branch"],
             "worktree": run["worktree"], "report": run.get("report") or "",
-            "scope": run.get("scope") or (f"`{proj}` and `{journal}`" if run.get("plain") else f"`{proj}` in your copy `{run['worktree']}` and `{journal}`"),
+            "scope": run.get("scope") or (f"`{proj}`" + ("" if run.get("plain") else f" in your copy `{run['worktree']}`") + (f" and `{journal}`" if journal else "")),
             "done": run.get("done") or ("the report is written and answers the brief" if run["role"] == "research" else
                                         f"the criterion of the brief is met and proved: a commit in branch `{run['branch']}`, "
                                         "the output of the check or a path to the file")}
+
+
+def in_last_message(run: dict) -> bool:
+    """Problems of an agent whose sandbox is closed to the journal in the state folder."""
+    return bool(run.get("agent", "claude") != "claude" and (run.get("guest") or run.get("plain")))
 
 
 def fill_marks(tpl: str, marks: dict, where: str = "template") -> str:
@@ -379,7 +385,8 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
     if not has_task:
         body += f"\n\n## Task: {run['title']}\n\n{task.strip()}"
     mount = f"repos/{run['repo']['name']}/" if run.get("repo") else ""
-    problems = ("- Problems: in the report itself.\n" if run["role"] == "research" else
+    reads = run["role"] == "research"
+    problems = ("- Problems: in the report itself.\n" if reads else "- Problems: in your last message.\n" if in_last_message(run) else
                 "- Problems: `$UML_STATE/problems/<YYYY-MM-DD>-" + f"{run['role']}-<short>.md`, not in the project itself.\n" if run.get("guest") or run.get("plain") else
                 f"- Problems: `{mount}work/problems/<YYYY-MM-DD>-{run['role']}-<short>.md` in your copy.\n")
     where = run["disposable"]["at"] if run.get("disposable") else run["cwd"] if run.get("plain") else Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
@@ -387,12 +394,13 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
         f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}\n## Paths\n\n"
         f"- Status (UML_STATUS): `{run['status_file']}` — rewrite it whole: "
         "`updated`, `state: active|idle|blocked|done`, `needs_owner: none|<decision · options · recommendation>`, "
-        "`shipped: none|<commit in main>`, `running: <n> (<names>)`, `next`.\n"
+        f"{'`shipped: none`, `nothing_to_ship: report`' if reads else '`shipped: none|<commit in main>`'}, `running: <n> (<names>)`, `next`.\n"
         f"- Brief (UML_BRIEF): `{run['brief']}`\n"
         f"{problems}"
-        f"- Project: `{where}`, branch `{run['branch']}`, run `{run['run_id']}`.\n"
-        f"- The dispatch script: `$UML_HUB/tools/dispatch/dispatch` (the working folder is the project's folder, "
-        "a relative path `tools/…` does not work from it).\n"
+        + (f"- Project: `{where}`, run `{run['run_id']}`.\n" if reads else
+           f"- Project: `{where}`, branch `{run['branch']}`, run `{run['run_id']}`.\n"
+           "- The dispatch script: `$UML_HUB/tools/dispatch/dispatch` (the working folder is the project's folder, "
+           "a relative path `tools/…` does not work from it).\n")
     )
 
 
@@ -1186,7 +1194,7 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
         except main_copy.Busy as e:
             raise DispatchError(f"merge refused: {e}")
         if lost:
-            raise DispatchError(f"merge refused: {', '.join(lost[:5])} in {wt} is not in git, and the rebase would write over it: move it away and repeat")
+            raise DispatchError(f"merge refused: {', '.join(map(git_names.shown, lost[:5]))} in {wt} is not in git, and the rebase would write over it: move it away and repeat")
         why = onto_main.guest(sh, wt, trunk, home.remote_branch(run_id)) if guest else onto_main.put(sh, wt, trunk, bool(run.get("main_copy")))
         if why:
             raise DispatchError(f"merge refused: {why}")
@@ -1225,16 +1233,10 @@ def main_checkout(sh: Shell, any_checkout: Path, trunk: str = "main") -> Path | 
 
     A lead also calls dispatch merge from its sparse copy: there HUB is the copy, not the main checkout.
     """
-    code, out, _ = sh.git(any_checkout, "worktree", "list", "--porcelain")
-    if code != 0:
+    try:
+        return next((Path(row["worktree"]) for row in git_names.worktrees(any_checkout) if row.get("branch") == f"refs/heads/{trunk}"), None)
+    except git_names.Unclear:
         return None
-    path = None
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            path = line[len("worktree "):]
-        elif line.strip() == f"branch refs/heads/{trunk}" and path:
-            return Path(path)
-    return None
 
 
 def update_local_main(sh: Shell, hub: Path, trunk: str = "main") -> str:

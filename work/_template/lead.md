@@ -12,7 +12,7 @@ You are the lead of project `{{project}}`: you take the task to a result in `mai
 
 1. `pwd`, `git status -sb`, `git log --oneline -10`.
 2. This brief (`$UML_BRIEF`) and your status (`$UML_STATUS`): the `next` line is the point to continue from.
-3. Project rules: the project folder's `CLAUDE.md`, `PROJECT.md`, the documents named there; stack rules (`stacks/<kind>/CLAUDE.md`) arrive at session start through a hook — if they didn't, read them. They outrank your habits.
+3. Project rules: the project folder's `CLAUDE.md` and `PROJECT.md`, if they are there, the documents named there; stack rules (`stacks/<kind>/CLAUDE.md`) arrive at session start through a hook — if they didn't, read them. They outrank your habits.
 4. Before editing, run the check from `checks` in `PROJECT.md`: is the initial state green? No — that is the first thing you fix or escalate.
 
 ## How you work

@@ -3,10 +3,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build  # noqa: E402
@@ -33,6 +35,29 @@ class PluginTests(unittest.TestCase):
 
     def test_the_plugin_in_the_repository_is_made_from_these_sources(self):
         self.assertEqual(build.stale(), [], "run tools/plugin/build.py and commit what it changed")
+
+    def test_a_file_git_does_not_have_stops_the_build(self):
+        repo = self.root / "repo"
+        subprocess.run(["git", "clone", "-q", "--no-hardlinks", str(build.REPO), str(repo)], check=True)
+        for rel in build.listed():
+            if (build.REPO / rel).is_file():  # the clone has the last commit, the sources may be newer
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(build.REPO / rel, repo / rel)
+        subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+        (repo / ".git/info/exclude").write_text("*.hidden.py\n")
+        with mock.patch.multiple(build, REPO=repo, PARTS=repo / "tools/plugin/parts"):
+            build.build(self.root / "again")
+            for rel in ("tools/dispatch/new_part.py", "tools/dispatch/new.hidden.py", "tools/plugin/parts/skills/more/SKILL.md.in", ".claude/skills/dispatch/more.md"):
+                (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+                (repo / rel).write_text("x")
+                with self.subTest(rel=rel), self.assertRaisesRegex(build.Refused, f"git does not have {re.escape(rel)}: "):
+                    build.build(self.root / "again")
+                self.assertTrue((self.root / "again/plugins/agent-dispatch/README.md").is_file(), "the earlier build is not touched")
+                (repo / rel).unlink()
+            for rel in ("tools/dispatch/test_new.py", "notes.txt", "tools/dispatch/__pycache__/x.pyc"):  # not for the plugin, or named in .gitignore
+                (repo / rel).parent.mkdir(exist_ok=True)
+                (repo / rel).write_text("x")
+            build.build(self.root / "again")
 
     def test_documents_link_only_to_what_is_in_the_plugin(self):
         for path in self.plugin.rglob("*.md"):

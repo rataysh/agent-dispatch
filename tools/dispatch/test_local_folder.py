@@ -1,5 +1,6 @@
 """The person's own checkout after a merge: what git does not have there stays, and "sent" is said apart from "not updated"."""
 import contextlib
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -9,6 +10,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "testdata")]
 import dispatch_core as core  # noqa: E402
 import foreign  # noqa: E402
+import git_names  # noqa: E402
+import main_copy  # noqa: E402
 import test_dispatch as td  # noqa: E402
 import test_main_copy  # noqa: E402
 
@@ -131,6 +134,41 @@ class TestTheMainCopy(test_main_copy.MainCopy):
         self.other_push("c.txt", "c\n")
         self.refused(run)
 
+    def test_a_name_with_a_line_break_in_it(self):
+        ignore(self.repo, "*.local*", "?odd*")
+        names = ("lf.local\n", "cr.local\r", "crlf.local\r\n", "\nodd", "in\nside.local")
+        for name in names:
+            (self.repo / name).write_text(ONLY)
+        td.git(self.repo, "add", "-f", *names)
+        td.git(self.repo, "commit", "-qm", "main has them")
+        td.git(self.repo, "push", "-q", "origin", "main")
+        run = self.start()
+        td.git(self.repo, "rm", "-q", "--cached", *names)
+        td.git(self.repo, "commit", "-qm", "the branch does not")
+        for name in names:
+            (self.repo / name).write_text("newer\n")
+        self.other_push("c.txt", "c\n")
+        for name in names:
+            with self.subTest(name=name):
+                self.refused(run, name, why=re.escape(ascii(name)))
+                (self.repo / name).rename(Path(self.tmp.name) / f"kept-{names.index(name)}")
+        self.assertEqual(main_copy.in_the_way(self.sh, self.repo, "refs/remotes/origin/main"), [])
+
+    def test_a_list_that_is_not_clear_stops_the_rebase(self):
+        run = self.tracked_then_not()
+        self.other_push("c.txt", "c\n")
+        plain = git_names.output
+        for cut in (lambda raw: raw[:-1], lambda raw: raw + b"\0"):
+            with mock.patch.object(git_names, "output", lambda cwd, *a, **kw: cut(plain(cwd, *a, **kw)) if a[0] == "ls-tree" else plain(cwd, *a, **kw)):
+                self.refused(run, why="cannot tell which files.*is not clear")
+
+    def test_the_main_copy_itself_has_a_line_break_in_its_name(self):
+        odd, near = (Path(self.tmp.name) / n for n in ("odd\nname", "odd"))
+        for folder in (odd, near):
+            td.git(self.repo, "clone", "-q", str(self.repo), str(folder))
+        self.assertEqual(main_copy.main_path(odd), odd.resolve())
+        self.assertEqual(core.main_checkout(self.sh, odd), odd.resolve())
+
     def test_the_same_in_a_branch_with_a_merge(self):
         run = self.tracked_then_not()
         tree = self.sh.git(self.repo, "rev-parse", "HEAD^{tree}")[1].strip()
@@ -198,11 +236,16 @@ class TestTheMainCopy(test_main_copy.MainCopy):
     def test_git_did_not_list_the_files(self):
         run = self.tracked_then_not()
         self.other_push("c.txt", "c\n")
-        plain = self.sh.git
-        for broken in ("ls-files", "ls-tree", "log", "config"):
+        plain, output = self.sh.git, git_names.output
+        for broken in ("ls-files", "ls-tree", "rev-list", "diff-tree", "config"):
             def git(cwd, *args, **kw):
                 return (128, "", "fatal: made up") if args[0] == broken else plain(cwd, *args, **kw)
-            with self.subTest(broken=broken), mock.patch.object(self.sh, "git", git):
+
+            def listed(cwd, *args, **kw):
+                if args[0] == broken:
+                    raise git_names.Unclear("fatal: made up")
+                return output(cwd, *args, **kw)
+            with self.subTest(broken=broken), mock.patch.object(self.sh, "git", git), mock.patch.object(git_names, "output", listed):
                 self.refused(run, why="cannot tell which files.*made up")
 
     def test_git_did_not_say_whether_there_are_edits(self):

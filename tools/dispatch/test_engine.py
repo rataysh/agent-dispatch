@@ -43,6 +43,18 @@ class TestEngine(installed.Installed):
         engine.sync(self.engine)
         self.assertFalse((self.engine / "projects/a").joinpath("PROJECT.md").exists())
 
+    def test_a_name_with_a_line_break_comes_and_goes(self):
+        names = ("docs/cr\r.md", "docs/lf\n.md", "docs/crlf\r\n.md")
+        for name in names:
+            (self.mine / name).write_text(name)
+        engine.sync(self.engine)
+        engine.build(self.engine, None, "")
+        for name in names:
+            self.assertEqual((self.engine / name).read_bytes(), name.encode())
+            (self.mine / name).unlink()
+        engine.sync(self.engine)
+        self.assertEqual([p.name for p in (self.engine / "docs").iterdir()], ["backlog.md"])
+
     def test_own_stacks_hooks_and_skills_reach_the_agent(self):
         """A workshop with rules of its own moves in whole: a stack, a hook from hub-settings.json, a skill, publishing places."""
         hook = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "sh \"$CLAUDE_PROJECT_DIR/../../stacks/hook.sh\" game/hooks/no.py"}]}]}}

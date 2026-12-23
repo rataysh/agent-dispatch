@@ -50,6 +50,19 @@ class UndescribedTests(test_publish_guard.Asked):
             "npx semantic-release", "npx lerna publish", "npx nx release", "npm exec -- changeset publish", "pnpm dlx release-it", "npx tsx tools/deploy.ts", "bun tools/deploy.ts",
             "npm run ship -- deploy", "pnpm run ship -F deploy", "npx tsx x.ts -p deploy", "npx -c 'npm publish'", "npm exec --call='npm run deploy'", "npm run build deploy", "pnpm -w publish test", "pnpm deploy ./out", "npm run deploy > test.log", "npm > test.log publish", "xargs npm publish"))
 
+    def test_the_line_of_npx_is_judged_as_run_by_npx(self):
+        self.closed((
+            "npm exec --call='lerna publish'", "npx -c 'semantic-release --ci'", "npx --call='semantic-release'",  # the audit of 0.4.4
+            "npx --call 'lerna publish'", "npx -c='lerna publish'", "npx --cal='lerna publish'", "npm --call='lerna publish' exec", "npm x -c 'release-it'", "npx -c release-it", "npm@10 exec -c 'lerna publish'",
+            "npx -y -p lerna -c 'lerna publish'", "npx -c 'eslint . && lerna publish'", "npx -c 'CI=1 lerna publish'", "npx -c 'cd lib; lerna publish'", "npx -c \"sh -c 'lerna publish'\"",
+            "npx -c \"npx -c 'lerna publish'\"", "npx -c \"npx -c 'npm publish'\"", "npx npm@10 exec -c 'lerna publish'", "corepack pnpm exec -c 'lerna publish'", "pnpm exec -c 'lerna publish'",
+            "xargs npx -c 'lerna publish'", "find . -exec npx -c 'npm publish' ;", "npx -c 'find . -exec lerna publish'", "npx -c 'gulp deploy'", "npx -c 'nx release'", "npx -c 'npm run deploy:test'",
+            "npx -c 'vercel deploy'", "npx -c vercel", "NPX -c 'lerna publish'"))
+        self.free((
+            "npx -c 'eslint src/release'", "npm exec --call='eslint src/release'", "npx -c 'vitest deploy && prettier --check docs/deploy.md'", "npx -c 'cat release.md | grep publish'",
+            "npx -c 'cd release && tsc -p .'", "npx -c 'echo deploy'", "npx -c 'npm publish --dry-run'", "npx -c 'npm test -- publish'", "npx -c 'npm view lib dist-tags'", "npx -c 'node tools/check.js deploy'",
+            "npx -c 'tsc > release.log'", "npx -c 'mkdir -p dist/release'", "npx -c 'webpack build'", "npx jest -c 'release config.js'", "npm install -c 'lerna publish'", "npx -c 'wrangler deploy --dry-run'"))
+
     def test_when_it_is_not_clear_what_runs_it_is_closed(self):
         self.closed(("npm --fetch-retries 3 publish", "npm --fetch-retries 3 run deploy", "npm --otp 1 deprecate lib old", "npm --foo test publish", "npm run --foo test deploy", "npm --silent false publish",
                      "npm --prefix --json publish test", "pnpm --reporter silent publish", "yarn workspaces foreach -A npm publish", "npx --foo wrangler deploy --dry-run", "npm --foo 3 publ"),

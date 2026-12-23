@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import shlex
 import subprocess
 import sys
 import unittest
@@ -69,6 +70,35 @@ class TestGuest(foreign.World):
         self.status(run, state="done", shipped=self.sh.git(run["repo_copy"], "rev-parse", "HEAD")[1].strip())
         with mock.patch.dict("os.environ", {"UML_STATE": str(self.paths.state)}), mock.patch.object(cleanup.rules, "open_paths", lambda: ["/else"]):
             self.assertEqual(core.cmd_stop(self.sh, self.paths, run["run_id"], sleep=lambda s: None), "the copy is removed")
+
+    def test_a_researcher_is_not_told_to_commit_or_send(self):
+        self.relist(lambda d: d["repos"]["toys"].update(agents=["claude", "codex"]))
+        for agent in ("claude", "codex"):
+            run = self.start(role="research", agent=agent)
+            brief = Path(run["brief"]).read_text()
+            with self.subTest(agent=agent):
+                self.assertIn("`CLAUDE.md`, if it is there", brief)
+                self.assertIn("Rules, if they are there", brief)
+                self.assertIn("go nowhere", brief)
+                self.assertIn(f"{run['notes']}/PROJECT.md", brief)
+                ours = brief.split("## The project lives in another repository")[1]
+                for wrong in ("ommit", "merge", "push", "branch", "tools/dispatch/dispatch"):
+                    self.assertNotIn(wrong, ours)
+        lead = Path(self.start(agent="codex")["brief"]).read_text().split("## Paths")[1]
+        self.assertNotIn("problems/", lead, "its sandbox is closed to the journal")
+
+    def test_a_codex_researcher_does_not_see_the_tasks_of_others(self):
+        self.relist(lambda d: d["repos"]["toys"].update(agents=["claude", "codex"]))
+        run = self.start(role="research", agent="codex")
+        words = shlex.split(self.command())
+        self.assertNotIn("--sandbox", words, "Codex would ignore the closed folders")
+        rights = next(w for w in words if w.startswith("permissions.reader="))
+        for name in ("briefs", "reports", "status", "runs"):
+            self.assertIn(f'"{self.paths.state / name}"="deny"', rights)
+        for path, how in ((run["brief"], "read"), (run["report"], "write"), (run["status_file"], "write")):
+            self.assertIn(f'"{path}"="{how}"', rights)
+        self.assertNotIn(str(self.toys), rights, "the project's git data are readable as they are")
+        self.assertIn("your own brief is open", words[-1])
 
     def test_connection_is_checked_by_one_command(self):
         def said():
