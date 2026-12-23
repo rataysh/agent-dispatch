@@ -43,11 +43,14 @@ SPARE = re.compile(rf"[\w.]+\(\s*[\"'][^\"']*[\"']\s*,\s*(?:default\s*=\s*)?{LIT
 
 def allowed() -> list[re.Pattern]:
     try:
-        lines = ALLOW.read_text(encoding="utf-8", errors="replace").splitlines()
+        return patterns(ALLOW.read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return []
+
+
+def patterns(text: str) -> list[re.Pattern]:
     out = []
-    for line in filter(None, map(str.strip, lines)):
+    for line in filter(None, map(str.strip, text.splitlines())):
         if line.startswith("#"):
             continue
         try:

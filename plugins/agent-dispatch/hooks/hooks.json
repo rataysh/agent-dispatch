@@ -25,22 +25,12 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit|MultiEdit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards secret-guard",
-            "timeout": 5
-          }
-        ]
-      },
-      {
         "matcher": "Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards edit-guard",
-            "timeout": 5
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards secret-guard edit-guard",
+            "timeout": 10
           }
         ]
       },

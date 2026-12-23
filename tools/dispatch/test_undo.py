@@ -56,6 +56,40 @@ class TestUndo(installed.Installed):
         self.assertEqual((aside / "a.txt").read_text(), "spoiled\n", "what was taken away is kept")
         self.assertEqual(os.getcwd(), here)
 
+    def closed_folder(self) -> Path:
+        closed = self.notes / "closed"
+        (closed / "in").mkdir(parents=True)
+        (closed / "in/a.txt").write_text("a\n")
+        for path in (closed / "in", closed):
+            path.chmod(0o555)
+        self.addCleanup(plain.remove, self.root / "notes")
+        self.addCleanup(plain.remove, self.root / "state/snapshots")
+        return closed
+
+    def test_a_folder_closed_to_writing_comes_back(self):
+        closed = self.closed_folder()
+        before, run = plain.look(self.notes), self.begin()
+        for path in (closed, closed / "in"):
+            path.chmod(0o755)
+        (closed / "added/deep").mkdir(parents=True)
+        (closed / "added/deep/x").write_text("x")
+        (closed / "in/a.txt").unlink()
+        (closed / "in/b.txt").write_text("b")
+        for path in (closed / "added/deep", closed / "added", closed / "in", closed):
+            path.chmod(0o555)
+        self.undo(run, self.code(run))
+        self.assertEqual({k: v.st_mode for k, v in plain.look(self.notes).items()}, {k: v.st_mode for k, v in before.items()})
+        self.assertEqual((closed / "in/a.txt").read_text(), "a\n")
+
+    def test_old_snapshots_with_a_closed_folder_go(self):
+        self.closed_folder()
+        for n in range(plain.KEEP + 2):
+            with mock.patch.object(core, "new_run_id", lambda *a, n=n: f"r{n}"):
+                self.begin()
+            with core.edit_run(self.paths, f"r{n}") as run:
+                run["state"] = "stopped"
+        self.assertEqual(len([p for p in (self.paths.state / "snapshots").iterdir()]), plain.KEEP)
+
     def test_another_folder_at_the_same_path_is_not_touched(self):
         run = self.begin()
         (self.notes / "new.txt").write_text("agent\n")

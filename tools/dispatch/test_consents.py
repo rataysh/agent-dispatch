@@ -52,6 +52,11 @@ class TestAgentsCannotApprove(td.Base):
         paths.state.chmod(0o755)
         paths.ensure()
         self.assertEqual(paths.state.stat().st_mode & 0o777, 0o700)
+        for mode in (0o755, 0o700):
+            ours = Path(self.tmp.name) / f"ours-{mode:o}"
+            ours.mkdir()
+            ours.chmod(mode)
+            self.assertEqual(core.workshop.private(ours).stat().st_mode & 0o777, 0o700, "our own folder is closed, not refused")
         shared = Path(self.tmp.name) / "shared"
         shared.mkdir(mode=0o755)
         (Path(self.tmp.name) / "link").symlink_to(shared)

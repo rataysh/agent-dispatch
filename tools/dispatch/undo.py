@@ -14,7 +14,7 @@ import stat
 import time
 from pathlib import Path
 
-from plain import KEEP, Refused, changes, copy, folder_of, identity, nested, real, same
+from plain import KEEP, Refused, changes, copy, folder_of, identity, nested, real, remove, same
 
 SHOWN = 50               # rows of the list on the screen; the whole of it is in a file
 
@@ -60,15 +60,30 @@ def fingerprint(found: dict[str, str], now: Path, *more: str) -> str:
     return total.hexdigest()[:12]
 
 
+@contextlib.contextmanager
+def writable(folder: Path):
+    """A folder closed to writing (0555) is opened for one step and closed again, so that a stop half-way leaves its rights as they were."""
+    mode = stat.S_IMODE(os.lstat(folder).st_mode)
+    if mode & 0o300 == 0o300:
+        yield
+        return
+    os.chmod(folder, mode | 0o300)
+    try:
+        yield
+    finally:
+        os.chmod(folder, mode)
+
+
 def drop(rel: str, now: Path, aside: Path) -> None:
     """Remove one thing, and only what is already kept aside: a folder goes when it is empty, a file when it is the same as there."""
     path, kept = now / rel, aside / rel
     if any((now / p).is_symlink() for p in Path(rel).parents) or not os.path.lexists(kept) or not same(kept, path, os.lstat(kept), os.lstat(path)):
         raise Refused(f"{rel} has just changed")
-    if stat.S_ISDIR(os.lstat(path).st_mode):
-        path.rmdir()
-    else:
-        path.unlink()
+    with writable(path.parent):
+        if stat.S_ISDIR(os.lstat(path).st_mode):
+            path.rmdir()
+        else:
+            path.unlink()
 
 
 def restore(before: Path, now: Path, aside: Path, agreed: str, *more: str) -> dict[str, str]:
@@ -76,7 +91,7 @@ def restore(before: Path, now: Path, aside: Path, agreed: str, *more: str) -> di
     copy(now, aside)
     found = changes(before, now)
     if changes(aside, now) or fingerprint(found, aside, *more) != agreed:
-        shutil.rmtree(aside, ignore_errors=True)
+        remove(aside)
         raise Refused("the folder has changed since the list was shown. Nothing is brought back: look at the new list and agree to it")
     try:
         for rel in reversed(found):  # what is in a folder goes before the folder
@@ -87,13 +102,16 @@ def restore(before: Path, now: Path, aside: Path, agreed: str, *more: str) -> di
             if how == "added":
                 continue
             if source.is_dir() and not source.is_symlink():
-                target.mkdir(exist_ok=True)
+                if not target.is_dir():
+                    with writable(target.parent):
+                        target.mkdir()
                 continue
             if os.path.lexists(target):
                 drop(rel, now, aside)
             if any((now / p).is_symlink() for p in Path(rel).parents):
                 raise Refused(f"{rel} has just changed")
-            shutil.copy2(source, target, follow_symlinks=False)
+            with writable(target.parent):
+                shutil.copy2(source, target, follow_symlinks=False)
         for rel, how in reversed(found.items()):
             if how != "added" and (before / rel).is_dir() and not (before / rel).is_symlink():
                 shutil.copystat(before / rel, now / rel)
@@ -147,6 +165,8 @@ def cmd_undo(sh, paths, run_id: str, agreed: str | None) -> list[str]:
             alive = core.snapshot(sh)["terminals"]
             if agreed is not None and (busy := [r["run_id"] for r in (run, *later) if r.get("terminal") in alive]):
                 raise Refused(f"an agent is still open in this folder: first `dispatch stop {busy[0]}`")
+            if agreed is not None:
+                core.require_on(paths)  # the wait for the lock may have been long
             return undo(run, agreed, later)
     except (Refused, OSError) as e:
         raise core.DispatchError(str(e))

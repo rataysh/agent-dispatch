@@ -66,7 +66,7 @@ def git(repo, *args, check=True, timeout=None):
     except subprocess.TimeoutExpired as error:
         result = subprocess.CompletedProcess(error.cmd, 124, '', 'timeout')
     if check and result.returncode != 0:
-        raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        raise RuntimeError(f"git {' '.join(args)}: {repos.hide(result.stderr.strip())}")
     return result
 
 

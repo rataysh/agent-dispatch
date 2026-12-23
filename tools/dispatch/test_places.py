@@ -110,7 +110,8 @@ class TestMerge(test_gates.td.MergeBase):
         git(self.wt, "rebase", "origin/main")
         self.commit(self.wt, "projects/demo-a/publish.json", '{"places": {"t": {"title": "t", "phrase": "to t", "words": "t", "card": true}}}')
         self.refused("description of publishing places")
-        self.merge(outside="the place of a new game")
+        self.refused("description of publishing places", outside="a shared library")
+        self.merge(outside="projects/demo-a/publish.json: the place of a new game")
 
     def test_damaged_places_are_not_merged(self):
         self.commit(self.wt, "hub.json", '{"places": ["projects/demo-a/publish.json"]}')

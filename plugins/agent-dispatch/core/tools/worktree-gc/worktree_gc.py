@@ -37,7 +37,7 @@ def delete_branch(repo, branch, log):
     if not branch or not merged_into(repo, branch, 'main'):
         return
     result = git(repo, 'branch', '-d', branch, check=False)
-    log.append(f'  branch {branch}: ' + ('deleted' if result.returncode == 0 else 'kept, ' + result.stderr.strip()))
+    log.append(f'  branch {branch}: ' + ('deleted' if result.returncode == 0 else 'kept, ' + rules.repos.hide(result.stderr.strip())))
 
 
 def merged_branches(repo, trees):
@@ -121,7 +121,7 @@ def remove(main, tree, log):
         git(main, 'worktree', 'unlock', str(tree.path), check=False)
     result = git(main, 'worktree', 'remove', str(tree.path), check=False)
     if result.returncode != 0:
-        log.append(f'not removed {tree.path.name}: {result.stderr.strip()}')
+        log.append(f'not removed {tree.path.name}: {rules.repos.hide(result.stderr.strip())}')
         return False
     log.append(f'removed {tree.path.name}' + (f'; files found nowhere else ({len(tree.save)}): {kept}' if tree.save else ''))
     delete_branch(main, tree.branch, log)

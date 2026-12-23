@@ -54,6 +54,6 @@ codex plugin add agent-dispatch@agent-dispatch
 ## 4. Tell the person
 
 1. Open a **new** chat and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`; at its start Codex asks to review the plugin's hooks). You cannot do it for them: only the person appoints the dispatcher.
-2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. The first start takes up to a minute more: it builds the terminal holder.
+2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. Limits: README "Limits of `connect`". The first start takes up to a minute more: it builds the terminal holder.
 3. Off and on: `/agent-dispatch:off`, `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`). Removal: README "Switch off, update, remove".
 4. What you installed, and every step that was not done or not checked.

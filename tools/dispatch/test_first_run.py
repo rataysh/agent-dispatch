@@ -51,6 +51,31 @@ class TestFirstRun(installed.Installed):
         self.assertEqual(self.appoint(AGENT_DISPATCH_HOME=str(home))[1], home)
         self.assertIn("Mine.", (self.person / "state/core/CLAUDE.md").read_text())
 
+    def test_a_personal_folder_others_can_change_is_refused(self):
+        home = self.person / "shared"
+        foreign.write(home, {"hooks/x.py": "1\n", "rules.md": "r\n"})
+        (self.person / "link").symlink_to(home)
+        env = {"AGENT_DISPATCH_HOME": str(self.person / "link")}
+        for path, mode in ((home, 0o777), (home / "hooks", 0o757), (home / "hooks/x.py", 0o666)):
+            was = path.stat().st_mode & 0o777
+            path.chmod(mode)
+            p = self.call(sys.executable, "-B", self.source / "tools/dispatch/engine.py", "claim", stdin={"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"}, env=env)
+            self.assertIn("can change", p.stdout, path)
+            self.assertFalse((home / "repos.json").exists(), "nothing is written there")
+            self.assertFalse((self.person / "state/core/.claude/hooks/x.py").exists())
+            path.chmod(was)
+        self.appoint(**env)
+
+    def test_an_error_at_the_start_of_a_chat_names_its_own_event(self):
+        self.appoint()
+        home = Path(engine.info(self.person / "state/core")["home"])
+        (home / "repos.json").write_text('{"repos": {"x": {"url": "https://server.example/x?access=FAKE"}}}')
+        (self.source / "tools/dispatch/new.py").write_text("NEW = 1\n")
+        for command, event in (("refresh", "SessionStart"), ("claim", "UserPromptSubmit")):
+            p = self.call(sys.executable, "-B", self.source / "tools/dispatch/engine.py", command, stdin={"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"})
+            self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["hookEventName"], event)
+            self.assertNotIn("FAKE", p.stdout + p.stderr)
+
     def test_codex_without_a_session_gets_a_name_nobody_else_has(self):
         names = set()
         for _ in range(2):

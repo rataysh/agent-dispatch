@@ -11,6 +11,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "testdata")]
 import cleanup  # noqa: E402
 import dispatch_core as core  # noqa: E402
+import foreign  # noqa: E402
 import installed  # noqa: E402
 import plain  # noqa: E402
 import undo  # noqa: E402
@@ -127,6 +128,9 @@ class TestPlain(installed.Installed):
         run = self.research("codex")
         at = Path(run["disposable"]["at"])
         (at / "left.txt").write_text("x")
+        (at / "closed").mkdir()
+        (at / "closed/y").write_text("y")
+        (at / "closed").chmod(0o555)
         (at / ".git").mkdir()
         self.status(run, state="done", nothing_to_ship="report")
         Path(run["report"]).parent.mkdir(exist_ok=True)
@@ -148,8 +152,22 @@ class TestPlain(installed.Installed):
             sh, left = mock.Mock(), list(screens)
             sh.term.side_effect = lambda *a: {"terminal": {"tail": left.pop(0) if len(left) > 1 else left[0]}} if a[1] == "read" else {}
             with self.subTest(screens=screens):
-                self.assertEqual(core.open_restricted(sh, {"terminal": "own_1", "cwd": "/x/project"}, wait=8, sleep=lambda s: None), bool(sent))
+                self.assertEqual(core.open_restricted(sh, self.paths, {"terminal": "own_1", "cwd": "/x/project"}, wait=8, sleep=lambda s: None), bool(sent))
                 self.assertEqual(sum(c.args[1] == "send" for c in sh.term.call_args_list), sent)
+
+
+class TestInAWorkshop(foreign.World):
+    """A workshop that is a repository of its own: antigravity leads there, but not in an ordinary folder."""
+
+    def test_antigravity_is_refused_with_words(self):
+        notes = self.root / "notes"
+        foreign.write(notes, {"a.txt": "one\n"})
+        self.push(self.hub, "card", {"projects/notes/PROJECT.md": "---\npublish: none\nchecks: none\n---\n"})
+        self.relist(lambda d: d.update(folders={"notes": {"path": str(notes)}}))
+        self.trust(self.toys, notes)
+        with self.assertRaisesRegex(core.DispatchError, "antigravity only reads an ordinary folder"):
+            self.start("notes", agent="antigravity")
+        self.assertEqual(core.load_runs(self.paths), [])
 
 
 if __name__ == "__main__":

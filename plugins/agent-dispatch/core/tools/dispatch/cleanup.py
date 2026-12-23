@@ -6,13 +6,13 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import shutil
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worktree-gc"))
 import dispatch_core as core  # noqa: E402
+import plain  # noqa: E402
 import rules  # noqa: E402
 import worktree_gc  # noqa: E402
 
@@ -82,7 +82,7 @@ def drop_disposable(sh, run: dict, close: bool, sleep=time.sleep) -> str:
             return (rules.Keep.NO_LSOF if opened is None else rules.Keep.IN_USE).value
         sleep(2.0)
         waited += 2.0
-    where.unlink() if where.is_symlink() else shutil.rmtree(where)
+    where.unlink() if where.is_symlink() else plain.remove(where, quiet=False)
     return ""
 
 

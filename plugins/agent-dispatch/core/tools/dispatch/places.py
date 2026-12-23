@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import address  # noqa: E402
 import speech  # noqa: E402
 import workshop  # noqa: E402
 
@@ -169,7 +170,7 @@ def _blobs(root, rev: str, paths: list[str]) -> dict[str, str | None]:
     """Files of a commit in one git call; None — no such file."""
     done = _git(root, "cat-file", "--batch", text="".join(f"{rev}:{p}\n" for p in paths))
     if done.returncode != 0:
-        raise Damaged(f"git could not read {rev}: {done.stderr.decode(errors='replace').strip()[:200]}")
+        raise Damaged(f"git could not read {rev}: {address.hide(done.stderr.decode(errors='replace').strip())[:200]}")
     out, rest = {}, done.stdout
     for path in paths:
         head, _, rest = rest.partition(b"\n")

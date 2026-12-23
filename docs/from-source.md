@@ -11,7 +11,7 @@ What is different from the plugin:
 - the `retro` skill puts quotes from your chats on a private claude.ai page, only when you ask for it;
 - the state is in `~/.local/state/<name>`, the agents' copies in `~/agent-copies/<name>`.
 
-You need the same programs as for the plugin, and Claude Code even if your own chat is in Codex. [Safety](../README.md#safety) is the same, with two differences: Gemini (Antigravity) can also be a lead or a worker here and change files in its copy, and a connected repository's own `.claude` settings do not work in its agents.
+You need the same programs as for the plugin, and Claude Code even if your own chat is in Codex. [Safety](../README.md#safety) is the same, with two differences: Gemini (Antigravity) can also be a lead or a worker here and change files in its copy (an ordinary folder it only reads, here too), and a connected repository's own `.claude` settings do not work in its agents.
 
 ## 1. The folder
 

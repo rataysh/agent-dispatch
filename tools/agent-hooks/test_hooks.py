@@ -37,6 +37,12 @@ class GuardTests(unittest.TestCase):
                           ('MultiEdit', {'edits': [{'new_string': self.fake}]})]:
             self.assertTrue(self.denied(tool, inp))
 
+    def test_the_secret_guard_is_asked_about_every_edit_tool(self):
+        for rel in ('.claude/settings.json', 'tools/dispatch/agent-settings.json', 'tools/dispatch/chat-settings.json'):
+            rows = json.loads((ROOT / rel).read_text())['hooks']['PreToolUse']
+            asked = '|'.join(r['matcher'] for r in rows if 'secret-guard' in json.dumps(r)).split('|')
+            self.assertLessEqual({'Write', 'Edit', 'MultiEdit', 'NotebookEdit'}, set(asked), rel)
+
     def test_placeholder_and_normal_code(self):
         self.assertFalse(self.denied('Write', {'content': 'api_key = "<token>"\nvalue = 42'}))
 

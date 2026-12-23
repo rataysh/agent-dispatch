@@ -179,7 +179,8 @@ class TestMergeGates(td.MergeBase):
         self.refused("changes the check command: was `test -f ok.txt`")
         self.refused("changes the check command", outside="files outside the scope")
         self.assertFalse(mark.exists())
-        self.merge(outside="checks: a new command")
+        self.refused("changes the check command", outside="checks: a new command")
+        self.merge(new_checks="a new command")
         self.assertTrue(mark.exists(), "the one the dispatcher accepted")
 
     def test_secrets_written_by_bash_stop_the_merge(self):
@@ -192,7 +193,6 @@ class TestMergeGates(td.MergeBase):
         self.assertIn("projects/demo-a/a.py — AWS key", str(e.exception))
         self.assertNotIn(key, str(e.exception))
         self.assertEqual(self.origin_log(), before)
-        self.merge(outside="a made-up key of the test")
 
     def test_files_of_keys_stop_the_merge(self):
         self.commit(self.wt, "projects/demo-a/deploy.pem", "x\n")

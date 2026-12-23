@@ -20,6 +20,9 @@ ALLOWED = re.compile(r"(?:projects/[^/]+|repos/[^/]+(?:/[^/]+)*)/(PROJECT|docs/b
 TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 
 
+GUESTS = "guests/"  # a repository we are guests in: its card and backlog are in projects/<project>/ of the workshop, nothing there is ours
+
+
 def listed(path: Path) -> str | None:
     """repos/<name>/… for a file in the main copy of a repository of repos.json, folders/<name>/… in an ordinary folder."""
     import engine
@@ -30,11 +33,12 @@ def listed(path: Path) -> str | None:
         homes, folders = repos.table(hooklib.HUB).values(), plain.table(hooklib.HUB)
     except repos.Broken:  # a damaged list opens nothing in the workshop itself
         return None
+    guests = {home.repo for home in homes if home.guest}
     for home in homes:
         near = [(name, n.clone) for name, n in home.read.items() if isinstance(n, repos.Neighbour)]
         for name, clone in [(home.repo, home.clone), *near]:
             if (clone := Path(os.path.realpath(clone))) in path.parents and not (own and clone == Path(os.path.realpath(own))):
-                return f"{repos.MOUNT}/{name}/{path.relative_to(clone).as_posix()}"
+                return f"{GUESTS if name in guests else repos.MOUNT + '/'}{name}/{path.relative_to(clone).as_posix()}"
     for name, folder in folders.items():
         if (folder := Path(os.path.realpath(folder))) in path.parents and not (own and folder == Path(os.path.realpath(own))):
             return f"folders/{name}/{path.relative_to(folder).as_posix()}"
@@ -46,10 +50,10 @@ def decide(data: dict) -> str | None:
         return None
     path = hooklib.edit_path(data)
     rel = (listed(path) or hooklib.hub_relative(path)) if path else None
-    if not rel or not rel.startswith(("projects/", "repos/", "folders/")) or ALLOWED.fullmatch(rel):
+    if not rel or not rel.startswith(("projects/", "repos/", "folders/", GUESTS)) or ALLOWED.fullmatch(rel):
         return None
     return (f"do not edit {rel}: it is the lead's work (`dispatch send <run>` or `dispatch start`). The dispatcher may write only "
-            "projects/<project>/PROJECT.md and projects/<project>/docs/backlog.md")
+            "projects/<project>/PROJECT.md and projects/<project>/docs/backlog.md in its own folder")
 
 
 if __name__ == "__main__":

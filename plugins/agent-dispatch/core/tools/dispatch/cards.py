@@ -69,10 +69,13 @@ _ITEM = re.compile(r"^\s*-\s+(.*)$|^\s*-$")
 
 
 def strip_comment(value: str) -> str:
-    """Remove a comment `# …` outside quotes; `#` inside "…" or '…' stays."""
-    quote = None
+    """Remove a comment `# …` outside quotes; `#` inside "…" or '…' stays, and \\" does not end "…"."""
+    quote, skip = None, False
     for i, ch in enumerate(value):
-        if quote:
+        if skip:
+            skip = False
+        elif quote:
+            skip = quote == '"' and ch == "\\"
             if ch == quote:
                 quote = None
         elif ch in "'\"":
@@ -85,7 +88,8 @@ def strip_comment(value: str) -> str:
 def unquote(value: str) -> str:
     value = value.strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-        return value[1:-1]
+        # only \" and \\ are undone, as `connect` writes them: a hand-written "grep '\.py'" stays as it is
+        return re.sub(r'\\(["\\])', r"\1", value[1:-1]) if value[0] == '"' else value[1:-1]
     return value
 
 

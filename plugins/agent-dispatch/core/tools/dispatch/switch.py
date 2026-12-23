@@ -1,6 +1,6 @@
 """Is the dispatcher, installed as a plugin, switched on. A workshop that is a repository of its own is always on.
 
-Off: no new agents, no merges, the hooks of the dispatcher's chat are silent and its watcher leaves within a second. Agents that
+Off: no new agents, no messages and answers to them, no merges (WHILE_OFF — what still works), the hooks of the dispatcher's chat are silent and its watcher leaves within a second. Agents that
 work now finish their turn; nothing is deleted, `dispatch on` goes on from the same place.
 
 `claude plugin disable` stops the hooks only in new chats and after /reload-plugins, so there is a mark of our own,
@@ -18,6 +18,10 @@ import workshop
 
 PLUGIN = workshop.BASE
 MARK = "off"
+LOCK = "switch.lock"  # held while an agent is started or gets a message
+WAIT = 40.0  # the plugin's hook gives `off` 50 seconds
+# Looking, closing and taking back; all other commands start something, tell an agent something or record a consent. undo and watch look at the switch themselves
+WHILE_OFF = ("status", "inbox", "attach", "stop", "clean", "reject", "show-first", "backlog", "recover", "undo", "watch", "on", "off")
 HOW = f"{PLUGIN} is switched off. Switch it on: `dispatch on`"
 
 
@@ -76,12 +80,18 @@ def command(sh, paths, on: bool) -> list[str]:
         mark.unlink(missing_ok=True)
         return [f"{PLUGIN} is on. The dispatcher, projects and agents are as they were; the chat of the dispatcher wakes up again after its next reply."]
     mark.write_text(f"since {core.now_iso()}\n", encoding="utf-8")
+    late = []
+    try:
+        with core.file_lock(paths.state / "locks" / LOCK, wait=WAIT):
+            pass  # what had begun before the mark is finished: it is among the open agents below
+    except core.Busy:
+        late = ["One start or message had begun before this and is not finished yet: look at `dispatch status` in a minute."]
     try:
         alive = core.snapshot(sh)["terminals"]
     except core.DispatchError:
         alive = {}
     working = [r for r in core.load_runs(paths) if r.get("terminal") in alive]
     return [f"{PLUGIN} is off: chats work as if it were not installed. Nothing is deleted.",
-            *([f"Agents still open: {', '.join(r['run_id'] for r in working)}. They finish what they are doing and keep their guards, but cannot merge. "
-               "To close one now: `dispatch stop <run>`"] if working else []),
+            *([f"Agents still open: {', '.join(r['run_id'] for r in working)}. They finish what they are doing and keep their guards, but cannot merge, and nothing is sent to them. "
+               "To close one now: `dispatch stop <run>`"] if working else []), *late,
             f"Switch on: {paths.hub}/tools/dispatch/dispatch on"]

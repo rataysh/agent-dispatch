@@ -253,17 +253,12 @@ def require_branch_cards(sh, wt, project: str, in_main: bool, home: repos.Home |
     return narrowed((card_at(sh, wt, own, "HEAD", hub if home else None) or ({}, []))[0], home)
 
 
-def checks_accepted(outside: str | None) -> bool:
-    """The dispatcher saw the new check command: the word checks in its --outside."""
-    return bool(re.search(r"(?<!\w)checks(?!\w)", outside or ""))
-
-
-def require_same_checks(card: dict | None, own: dict, outside: str | None) -> None:
+def require_same_checks(card: dict | None, own: dict, accepted: str | None) -> None:
     """The check command in the branch is the one in main: otherwise a lead could switch it off for itself and everyone after it."""
-    if card is None or own.get("checks") == card.get("checks") or checks_accepted(outside):
+    if card is None or own.get("checks") == card.get("checks") or accepted:
         return
     raise Refused(f"the branch changes the check command: was `{card.get('checks')}`, now `{own.get('checks')}`. If the task needs it — needs_owner: "
-                  "the dispatcher decides itself and merges with --outside \"checks: <why>\"")
+                  "the dispatcher decides itself and merges with --new-checks \"<why>\"")
 
 
 def require_shown(run: dict) -> None:
@@ -278,8 +273,10 @@ def run_scope(run: dict, card: dict, home: repos.Home | None = None) -> list[str
     return split_scope(",".join(run.get("scope_paths") or [])) or default_scope(run["project"], card, home)
 
 
-def require_scope(sh, run: dict, card: dict, wt, home: repos.Home | None = None, since: str | None = None) -> None:
-    """since — what the changes are counted from (usually the main branch). The branch's files lie in the run's scope, and the scope is no wider than the card in main (wider only by the dispatcher's start --outside)."""
+def require_scope(sh, run: dict, card: dict, wt, home: repos.Home | None = None, since: str | None = None,
+                  outside: str | None = None) -> None:
+    """since — what the changes are counted from (usually the main branch). outside — why files
+    outside the scope are merged too; the list of places and repositories opens only by name. The branch's files lie in the run's scope, and the scope is no wider than the card in main (wider only by the dispatcher's start --outside)."""
     def within(path: str, area: list[str]) -> bool:
         return in_scope(path, area, always_writable(home))
 
@@ -290,11 +287,11 @@ def require_scope(sh, run: dict, card: dict, wt, home: repos.Home | None = None,
         raise Refused(f"cannot read the changes of the branch: {err.strip()[:200]}")
     names = [f"{home.mount}/{p}" if home else p for p in out.split("\0") if p]
     alien = [p for p in names if not (within(p, scope) and within(p, allowed))]
-    if alien:
+    if alien and not outside:
         more = f" and {len(alien) - 5} more" if len(alien) > 5 else ""
         area = ", ".join(scope if allowed == ["."] else dict.fromkeys(p for p in (*scope, *allowed) if within(p, scope) and within(p, allowed)))
         raise Refused(f"the branch has files outside the scope of the run ({area}): {', '.join(alien[:5])}{more}. "
                       "Take them out of the branch; if the task needs them — needs_owner: the dispatcher decides itself, without the owner, and merges with --outside \"<why>\"")
-    if run["project"] != "hub" and not home and (own := sorted({*places.listed(wt), repos.FILE} & set(out.split("\0")))):
+    if run["project"] != "hub" and not home and (own := sorted({*places.listed(wt), repos.FILE} & set(out.split("\0")))) and not all(p in (outside or "") for p in own):
         raise Refused(f"{', '.join(own)} — the description of publishing places and other repositories: a project's lead does not change the gates it publishes through. "
-                      "This is a hub task; if it is needed here, the dispatcher merges with --outside \"<why>\"")
+                      "This is a hub task; if it is needed here, the dispatcher merges with --outside \"<why>\" that names each of these files")

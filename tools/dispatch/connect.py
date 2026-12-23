@@ -62,10 +62,12 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
         raise Refused(f"this workshop is a repository of its own: write the project in {repos.FILE} (tools/dispatch/README.md)")
     if switch.off(paths.state):
         raise Refused(switch.HOW)
+    if checks and re.search(r"[\x00-\x1f\x7f]", checks):
+        raise Refused("--checks is one line: join commands with && or put them into a script of the project")
     path, home = plain.real(folder), Path(data["home"])
     name = name or slug(path.name)
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) or name == "hub":
-        raise Refused("a short name for the project is needed: --name <latin letters, digits, dash>")
+        raise Refused("a short name for the project is needed, Latin letters, digits, dash: --name my-site")
     table = json.loads((home / repos.FILE).read_text(encoding="utf-8")) if (home / repos.FILE).is_file() else {}
     if any(name in table.get(part, {}) for part in ("projects", "folders")):
         raise Refused(f"project {name} is already in {home / repos.FILE}: change its row there, or give another --name")
@@ -88,7 +90,10 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
             main_branch = trunk(clone)
             table.setdefault("repos", {})[repo] = {"url": url, "clone": str(clone), **({"main": main_branch} if main_branch != "main" else {}),
                                                    **({"hygiene": False} if own else {"guest": True, "agents": programs(clone)})}
-        own = not table["repos"][repo].get("guest")
+        elif own == bool(table["repos"][repo].get("guest")):  # one repository is connected in one way, for all its projects
+            raise Refused(f"{repo} is already connected " + ("as a repository we are a guest in: finished work leaves as a branch. Repeat without --own, or change its row in "
+                          if own else "as the person's own: finished work goes straight into its main branch. If the person agrees to that for this folder too, repeat with "
+                          "--own; or change its row in ") + str(home / repos.FILE))
         table.setdefault("projects", {})[name] = {"repo": repo, "folder": path.relative_to(clone).as_posix()}
         if own:
             if checks:
@@ -109,6 +114,8 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
         ready = trust.missing(path, program)
     text = json.dumps(table, ensure_ascii=False, indent=2) + "\n"
     repos.parse(text, main.parent)  # a row the core cannot read is not written
+    if switch.off(paths.state):  # switched off meanwhile; nothing is written yet
+        raise Refused(switch.HOW)
     if not own:
         at = home / "projects" / name / "PROJECT.md"
         if not at.exists():

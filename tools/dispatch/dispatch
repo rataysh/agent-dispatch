@@ -12,6 +12,7 @@ if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog  # noqa: E402
 import cleanup  # noqa: E402
+import address  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
 import switch  # noqa: E402
@@ -76,7 +77,10 @@ def main(argv=None) -> int:
                    help="the run; by default its own ($UML_RUN) — so a lead calls it from its copy")
     s.add_argument("--no-checks", action="store_true", help="without checks from PROJECT.md (only on the owner's word)")
     s.add_argument("--approved", metavar="WORDS", help="the owner's \"go\" in their words, if they asked to see it first")
-    s.add_argument("--outside", metavar="WHY", help="merge what the gates stopped too: files outside the scope, a look-alike of a secret, a new check command (the reason has the word checks)")
+    s.add_argument("--outside", metavar="WHY", help="merge files outside the scope too, and nothing else the gates stopped")
+    s.add_argument("--new-checks", metavar="WHY", help="the branch changes the check command of its card: check with the new one")
+    s.add_argument("--not-secret", nargs=2, action="append", default=[], metavar=("CODE", "WHY"),
+                   help="the finding with this code (the refusal prints it) is not a secret; once for each finding")
     s = sub.add_parser("watch", help="the watcher for the Stop hook with asyncRewake")
     s.add_argument("--timeout", type=float, default=3300, help="the hook's timeout, s")
     s.add_argument("--interval", type=float, default=20)
@@ -100,6 +104,8 @@ def main(argv=None) -> int:
     sh, paths = core.Shell(), core.Paths()
     try:
         core.require_dispatcher(a.cmd, vars(a), paths)
+        if a.cmd not in switch.WHILE_OFF:
+            core.require_on(paths)
         if not switch.off(paths.state):
             engine.before(a.cmd)
         if a.cmd == "start":
@@ -153,7 +159,8 @@ def main(argv=None) -> int:
         elif a.cmd == "merge":
             if not a.run:
                 raise core.DispatchError("name the run: dispatch merge <run> (or set UML_RUN)")
-            done = core.cmd_merge(sh, paths, a.run, a.no_checks, approved=a.approved, outside=a.outside)
+            done = core.cmd_merge(sh, paths, a.run, a.no_checks, approved=a.approved, outside=a.outside, new_checks=a.new_checks,
+                                  not_secret=dict(a.not_secret))
             print(f"sent: {done}" if done.startswith("branch ") else f"accepted: {done}" if done.startswith("in the folder ") else f"merged into main: {done}")
         elif a.cmd == "watch":
             session = core.read_hook_session() if a.hook_stdin else None
@@ -174,7 +181,7 @@ def main(argv=None) -> int:
             except LookupError as e:
                 raise core.DispatchError(str(e))
     except (core.DispatchError, core.places.Damaged, core.workshop.Broken, core.repos.Broken, engine.Refused, connect.Refused) as e:
-        print(f"dispatch {a.cmd}: {e}", file=sys.stderr)
+        print(address.hide(f"dispatch {a.cmd}: {e}"), file=sys.stderr)
         return 1
     return 0
 

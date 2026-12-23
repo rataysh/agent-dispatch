@@ -36,6 +36,59 @@ class TestConnect(installed.Installed):
         self.assertNotIn("FAKE", str(said.exception))
         self.assertEqual(self.traces("FAKE"), [str(self.mine / "repos.json")], "only where the person wrote it")
 
+    def test_a_parameter_of_any_name_is_not_printed(self):
+        for tail in ("?access=FAKE", "?token=FAKE", "?whatever=FAKE", "#FAKE", ";v=FAKE"):
+            self.sh.git(self.toys, "config", "remote.origin.url", f"https://server.example/site{tail}")
+            p = self.dispatch("connect", self.toys)
+            self.assertEqual((p.returncode, p.stdout), (1, ""), tail)
+            self.assertIn("holds a password", p.stderr)
+            self.assertNotIn("FAKE", p.stderr)
+        self.assertEqual(self.traces("FAKE"), [])
+
+    def test_a_parameter_that_came_later_is_not_shown(self):
+        self.connect(self.toys / "game", checks="none")
+        self.sh.git(self.toys, "config", "remote.origin.url", "https://server.example/site?access=FAKE")
+        p = self.dispatch("start", "--project", "game", "--title", "t", "--task-file", self.task)
+        self.assertIn("origin goes to", p.stderr)
+        self.assertNotIn("FAKE", p.stderr)
+
+    def test_a_check_command_comes_back_as_it_was_typed(self):
+        notes = self.folder()
+        for n, command in enumerate(('python3 -c "print(1)"', 'echo "a # b"', 'test "a\\b" = \'a\\b\'', "echo 'x' # y", 'printf "\\n"', '"./my tests"')):
+            self.connect(notes, name=f"n{n}", checks=command)
+            card = core.load_card(self.mine, f"n{n}")
+            self.assertEqual(card["checks"], command)
+        with self.assertRaisesRegex(connect.Refused, "one line"):
+            self.connect(notes, name="two", checks="a\nb")
+        run = self.start("n0")
+        self.assertIn("passed", core.cmd_merge(self.sh, self.paths, run["run_id"]))
+
+    def test_one_repository_is_connected_in_one_way(self):
+        self.connect(self.toys / "game", checks="none")
+        was = (self.mine / "repos.json").read_text()
+        with self.assertRaisesRegex(connect.Refused, "already connected as a repository we are a guest in"):
+            self.connect(self.toys / "other", own=True)
+        self.assertEqual((self.mine / "repos.json").read_text(), was)
+        self.connect(self.toys / "other", checks="none")
+        (self.mine / "repos.json").write_text("{}")
+        self.connect(self.toys / "game", own=True)
+        with self.assertRaisesRegex(connect.Refused, "straight into its main branch"):
+            self.connect(self.toys / "other")
+
+    def test_the_dispatcher_writes_nothing_into_a_guests_repository(self):
+        self.connect(self.toys / "game", checks="none")
+        core.write_dispatcher(self.paths, "S")
+        env = {"UML_HUB": str(self.engine)}
+        ours = lambda path: self.hook("edit-guard", "Write", {"file_path": str(path)}, self.root, env)  # noqa: E731
+        for rel in ("game/PROJECT.md", "game/docs/backlog.md", "PROJECT.md"):
+            self.assertIn("do not edit", ours(self.toys / rel) or "", rel)
+        self.assertIsNone(ours(self.mine / "projects/game/PROJECT.md"))
+        table = self.table_now()
+        table["repos"]["toys"] = {k: v for k, v in table["repos"]["toys"].items() if k in ("url", "clone")}
+        (self.mine / "repos.json").write_text(json.dumps(table))
+        engine.sync(self.engine)
+        self.assertIsNone(ours(self.toys / "game/PROJECT.md"), "in a repository of the person's own the card is the dispatcher's work")
+
     def test_a_key_that_came_later_is_not_shown(self):
         self.connect(self.toys / "game", checks="none")
         self.sh.git(self.toys, "config", "remote.origin.url", "https://user:FAKE@server.example/site")

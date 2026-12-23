@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse(Write|Edit|MultiEdit) hook — a key or a password does not get into a file.
+"""PreToolUse(Write|Edit|MultiEdit|NotebookEdit) hook — a key or a password does not get into a file.
 
 Only the text being added is read: new content, new strings, the "+" lines of a patch. Two kinds of finds:
 - KEYS (tools/dispatch/secret_search.py) — formats of known services; the format alone is enough;

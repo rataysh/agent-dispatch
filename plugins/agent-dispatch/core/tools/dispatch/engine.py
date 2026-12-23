@@ -68,7 +68,7 @@ def state_dir() -> Path:
 def git(root: Path, *args: str) -> str:
     done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60)
     if done.returncode != 0:
-        raise Refused(f"git {args[0]} in {root}: {done.stderr.strip()[-300:]}")
+        raise Refused(f"git {args[0]} in {root}: {address.hide(done.stderr.strip())[-300:]}")
     return done.stdout
 
 
@@ -115,11 +115,10 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
                            ("core.hooksPath", "/dev/null"), ("core.excludesFile", "/dev/null"), ("remote.origin.url", str(engine)), ("remote.origin.fetch", "+refs/heads/main:refs/remotes/origin/main")):
             git(engine, "config", key, value)
     was, home = info(engine) or {}, home_dir(engine)
-    listed = home / "repos.json"
-    if listed.is_file() and (why := address.refusal_of_list(listed.read_text(encoding="utf-8", errors="replace"))):  # before the engine's history has it
-        raise Refused(f"{listed}: {why}")
     if not was and not os.path.lexists(home):
         workshop.private(home)
+    if home.is_dir() and (why := personal.why_not(home)):  # before the engine's history has it
+        raise Refused(why)
     for name, text in FIRST.items():
         if not (home / name).exists() and (fresh or not was):
             put(home / name, text.encode())
@@ -290,9 +289,9 @@ def main(argv: list[str]) -> int:
             return 0
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
     except Exception as e:  # noqa: BLE001 — a hook never gets in the way of the person's prompt, but says what is wrong
-        text = f"{workshop.BASE} could not start: {e}. Tell the person; do not work around it."
+        text = address.hide(f"{workshop.BASE} could not start: {e}. Tell the person; do not work around it.")
     if text:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if argv[:1] == ["refresh"] else "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
     return 0
 
 

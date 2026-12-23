@@ -1,11 +1,15 @@
 """The person's own folder: how a chat finds it and what goes into the engine (engine.py): from it and from the tool."""
 from __future__ import annotations
 
+import grp
 import hashlib
 import json
 import os
+import pwd
+import shlex
 from pathlib import Path
 
+import address
 import workshop
 
 TEXTS = (".md", ".json")
@@ -67,6 +71,35 @@ def files(home: Path) -> dict[str, Path]:
             if "__pycache__" not in path.parts:
                 take(path, f"{place}/{path.relative_to(home / folder).as_posix()}", types)
     return out
+
+
+def others_write(st: os.stat_result) -> bool:
+    """Somebody else can change it. The user's own group (Linux gives one to everybody) is nobody else."""
+    if st.st_uid != os.getuid() or st.st_mode & 0o002:
+        return True
+    if not st.st_mode & 0o020:
+        return False
+    try:
+        group = grp.getgrgid(st.st_gid)
+        return group.gr_name != pwd.getpwuid(os.getuid()).pw_name or bool(set(group.gr_mem) - {group.gr_name})
+    except KeyError:
+        return True
+
+
+def open_to_others(home: Path) -> str:
+    """Why nothing is taken from this folder: another user can change it, a file the engine takes or a folder on the way. "" — nobody can."""
+    taken = [home / workshop.FILE, home / "rules.md", *files(home).values()]
+    ways = {p for f in taken for p in (f, *f.parents) if p == home or home in p.parents}
+    found = next((p for p in sorted(ways) if p.exists() and others_write(p.stat())), None)
+    return found and (f"other users of this computer can change {found}, and agents run code from {home}. Nothing is taken from it. If it is yours, close it: "
+                      f"`chmod -R go-w {shlex.quote(str(home))}`; a folder of another user cannot be the personal one") or ""
+
+
+def why_not(home: Path) -> str:
+    """Why nothing is taken from the personal folder; "" — all is well."""
+    listed = home / "repos.json"
+    key = address.refusal_of_list(listed.read_text(encoding="utf-8", errors="replace")) if listed.is_file() else ""
+    return f"{listed}: {key}" if key else open_to_others(home)
 
 
 def tool(source: Path) -> dict[str, Path]:

@@ -1,6 +1,8 @@
 """Merge gates that need the branch itself: independent validation (`validate: true`), secrets in commits and the repository's hygiene."""
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import places  # noqa: E402
+import repos  # noqa: E402
 import secret_search  # noqa: E402
 import workshop  # noqa: E402
 from policy import Refused  # noqa: E402
@@ -45,35 +48,72 @@ def require_validation(sh, card: dict, state: Path, run_id: str, wt, trunk: str 
 
 
 def git_text(wt, *args: str) -> str:
-    done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=wt, capture_output=True, timeout=300)
+    empty = subprocess.run(["git", "hash-object", "-t", "tree", "/dev/null"], cwd=wt, capture_output=True, text=True, timeout=30).stdout.strip()
+    # GIT_ATTR_SOURCE: a branch's own .gitattributes ("*.json -diff") must not turn text into "Binary files differ"; git before 2.41 does not know it
+    done = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=wt, capture_output=True, timeout=300, env={**os.environ, "GIT_ATTR_SOURCE": empty})
     if done.returncode != 0:
-        raise Refused(f"cannot read the branch's commits: {done.stderr.decode(errors='replace').strip()[:200]}")
+        raise Refused(f"cannot read the branch's commits: {repos.hide(done.stderr.decode(errors='replace').strip())[:200]}")
     return done.stdout.decode(errors="replace")
 
 
-def require_no_secrets(wt, base: str) -> None:
-    """A secret in any commit of the branch, even one the next commit removes: push sends them all. The secret-guard hook does not see what Bash writes."""
-    span = f"{base}..HEAD"
-    names = git_text(wt, "log", "--format=", "--name-only", "--diff-filter=ACR", "-M", "-z", span)
-    found = [f"{n} — a file with keys" for n in dict.fromkeys(x.strip("\n") for x in names.split("\0")) if secret_search.KEY_FILES.search(n)]
-    allow, name, inside, seen = secret_search.allowed(), "", False, set()
-    diff = git_text(wt, "log", "-p", "--format=", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", span)
-    for line in diff.split("\n"):
-        if line.startswith("diff --git "):
-            inside = False
+def code_of(place: str, kind: str, value: str) -> str:
+    """The name of one finding: the same value in another file, or another value in the same one, has another code."""
+    return hashlib.sha256("\0".join((place, kind, value)).encode(errors="surrogateescape")).hexdigest()[:10]
+
+
+def added_lines(patch: str):
+    """(file, line) of every line a commit adds; of a merge commit — what none of its parents has, so a resolved conflict is read too."""
+    name, parents = "", 0
+    for line in patch.split("\n"):
+        if line.startswith("diff --"):
+            parents = 0
         elif line.startswith("@@"):
-            inside = True
-        elif not inside and line.startswith("+++ "):
+            parents = len(line) - len(line.lstrip("@")) - 1
+        elif not parents and line.startswith("+++ "):
             name = line[4:].removeprefix("b/").rstrip("\t")
-        elif inside and line.startswith("+") and (what := secret_search.finds(line[1:], allow)):
-            said = f"{name} — {what[0].partition(': ')[2]}"
-            if said not in seen:
-                seen.add(said)
-                found.append(said)
+        elif parents and line.startswith("+" * parents):
+            yield name, line[parents:]
+
+
+def secrets_in(wt, base: str, allow: list[re.Pattern]) -> dict[str, str]:
+    """{code: what it is}: files with keys, lines and messages of every commit of the branch. A binary file is judged by its name only."""
+    span, found = f"{base}..HEAD", {}
+    names = git_text(wt, "log", "-c", "--format=", "--name-only", "--diff-filter=ACR", "-M", "-z", span)
+    for name in dict.fromkeys(x.strip("\n") for x in names.split("\0")):
+        if secret_search.KEY_FILES.search(name):
+            found[code_of(name, "file", "")] = f"{name} — a file with keys"
+
+    def look(place: str, line: str) -> None:
+        if not any(a.search(line) for a in allow):
+            for kind, value in secret_search.in_line(line):
+                found[code_of(place, kind, value)] = f"{place} — {kind} ({value[:4]}…)"
+
+    patch = git_text(wt, "log", "-p", "-c", "--format=", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", span)
+    for name, line in added_lines(patch):
+        look(name, line)
+    for line in git_text(wt, "log", "--format=%an%n%ae%n%cn%n%ce%n%B", span).split("\n"):
+        look("the message of a commit", line)
+    return found
+
+
+def allowed_in_main(hub) -> list[re.Pattern]:
+    """The workshop's own exceptions, as main has them: a branch does not excuse itself."""
+    path = secret_search.ALLOW.relative_to(secret_search.ALLOW.parents[2]).as_posix()
+    if not git_text(hub, "ls-tree", "--name-only", "--full-tree", places.MAIN, "--", path).strip():
+        return []
+    return secret_search.patterns(git_text(hub, "show", f"{places.MAIN}:{path}"))
+
+
+def require_no_secrets(wt, base: str, hub=None, not_secret: dict[str, str] | None = None) -> None:
+    """A secret in any commit of the branch, even one the next commit removes: push sends them all. The secret-guard hook does not see what Bash writes.
+
+    hub — the workshop's copy when wt is another repository. not_secret — {code: why}: the findings somebody has looked at, one by one; nothing else skips this."""
+    found = {code: what for code, what in secrets_in(wt, base, allowed_in_main(hub or wt)).items() if code not in (not_secret or {})}
     if found:
         more = f" and {len(found) - 5} more" if len(found) > 5 else ""
-        raise Refused(f"the branch's commits hold what looks like a secret: {'; '.join(found[:5])}{more}. Remove it from the commits themselves "
-                      "(one more does not help), revoke a key already sent. Not a secret — needs_owner: the dispatcher merges with --outside \"<why>\"")
+        raise Refused(f"the branch's commits hold what looks like a secret: {'; '.join(f'{what} [{code}]' for code, what in list(found.items())[:5])}{more}. "
+                      "Remove it from the commits themselves (one more does not help), revoke a key already sent. Not a secret — needs_owner: what the value is; "
+                      "the dispatcher merges with --not-secret <code> \"<why>\", for each finding apart")
 
 
 def require_hygiene(sh, wt, hub=None, trunk: str = places.MAIN, project_repo: bool = False) -> None:

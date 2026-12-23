@@ -183,13 +183,14 @@ def file_lock(path: Path, wait: float | None = None):
         f.close()
 
 
+DECIDES = ("outside", "new_checks", "not_secret")  # each opens one gate and no other
 CONSENT = ("answer", "approve", "reject", "show-first", "request")
 
 
 def require_dispatcher(cmd: str, args: dict, paths: Paths | None = None) -> None:
     """Consent and skipping checks are not for the agent itself: it would give itself a "go". Any variable of its run gives it away, not
     only UML_ROLE. From a Claude chat only the one the owner named dispatcher records consent; from a person's terminal — the person."""
-    flags = [f for f in ("no_checks", "approved", "outside") if args.get(f)]
+    flags = [f for f in ("no_checks", "approved", *DECIDES) if args.get(f)]
     special = cmd in CONSENT or (cmd in ("merge", "start") and flags)
     if not any(os.environ.get(k) for k in ("UML_ROLE", "UML_RUN", "UML_STATUS", "UML_BRIEF")):
         chat, named = os.environ.get("CLAUDE_CODE_SESSION_ID"), (read_dispatcher(paths) or {}).get("session_id") if paths else None
@@ -197,9 +198,9 @@ def require_dispatcher(cmd: str, args: dict, paths: Paths | None = None) -> None
             raise DispatchError(f"{cmd}: only the dispatcher's chat records consents and skipped checks, and this chat is not it — "
                                 "the owner tells it \"you are the dispatcher\"")
         return
-    if flags == ["outside"]:
-        raise DispatchError(f"{cmd} --outside: the dispatcher decides, with a reason; the owner's word is not needed — "
-                            "write in needs_owner which files are outside the scope and why")
+    if flags and set(flags) <= set(DECIDES):
+        raise DispatchError(f"{cmd} --{flags[0].replace('_', '-')}: the dispatcher decides, with a reason; the owner's word is not needed — "
+                            "write in needs_owner what it is and why: files outside the scope, the new check command, the code of what is not a secret")
     if special:
         what = cmd + "".join(f" --{f.replace('_', '-')}" for f in flags)
         raise DispatchError(f"{what}: the dispatcher does this on the owner's word; put the question in needs_owner")
@@ -606,7 +607,7 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     except (policy.Refused, repos.Broken) as e:
         raise DispatchError(str(e))
 
-    if not sh.term_bin:
+    if not sh.term_bin:  # the first build takes minutes
         try:
             terminals.ready(paths.hub, sh.terms_dir())
         except terminals.NotBuilt as e:
@@ -620,6 +621,7 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
 
     # workers — one at a time: the next start sees this one's scope once the record is on disk
     with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" or folder else contextlib.nullcontext():
+        require_on(paths)  # the build and the queue took time; nothing has been made yet
         if folder and not plain.reads_a_copy(role, agent):
             try:
                 plain.free(sh, paths, folder)
@@ -630,8 +632,12 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
     in_main = run["main_copy"]
 
     try:
-        res = sh.term("terminal", "create", "--worktree", f"path:{run['worktree']}", "--title", clip(f"{project}: {title}", 60),
-                      "--command", agents.command(run, settings))
+        with while_on(paths):
+            res = sh.term("terminal", "create", "--worktree", f"path:{run['worktree']}", "--title", clip(f"{project}: {title}", 60),
+                          "--command", agents.command(run, settings))
+            term = res.get("terminal") or {}
+            run.update(terminal=term.get("handle"), pane=term.get("paneKey"), state="running")
+            save_run(paths, run)  # `off` waits for this and names the agent among the open ones
     except DispatchError as e:
         run["state"] = "failed"
         run["error"] = str(e)
@@ -639,11 +645,8 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
         if in_main:
             main_copy.release(sh, run)
         raise
-    term = res.get("terminal") or {}
-    run.update(terminal=term.get("handle"), pane=term.get("paneKey"), state="running")
-    save_run(paths, run)
     if agent == "codex" and run.get("disposable"):
-        open_restricted(sh, run)
+        open_restricted(sh, paths, run)
     return run
 
 
@@ -664,7 +667,7 @@ def asks_trust(tail: list[str], folder: str) -> bool:
             and "".join("".join(lines[title + 1:chosen]).split()).startswith("".join(folder.split())))
 
 
-def open_restricted(sh: Shell, run: dict, wait: float = 25, sleep=time.sleep) -> bool:
+def open_restricted(sh: Shell, paths: Paths, run: dict, wait: float = 25, sleep=time.sleep) -> bool:
     """Codex asks about an untrusted folder even when the launch says "untrusted". We give only the answer that grants nothing and saves
     nothing; any other screen is left to the person."""
     answered, quiet = False, 0
@@ -675,11 +678,13 @@ def open_restricted(sh: Shell, run: dict, wait: float = 25, sleep=time.sleep) ->
                 return answered
             if asks_trust(tail, run.get("cwd") or ""):
                 if quiet == 0:  # a key pressed before Codex reads the keyboard is lost: once more only if the whole question is still there
-                    sh.term("terminal", "send", "--terminal", run["terminal"], "--text", "", "--enter")
+                    with while_on(paths):
+                        sh.term("terminal", "send", "--terminal", run["terminal"], "--text", "", "--enter")
                     answered, quiet = True, AGAIN
                 quiet -= 1
-        except DispatchError:
-            pass  # the terminal is still opening
+        except DispatchError:  # the terminal is still opening
+            if is_off(paths):
+                return answered
         sleep(1)
     return False
 
@@ -768,8 +773,9 @@ def cmd_send(sh: Shell, paths: Paths, run_id: str, text: str) -> None:
     run = load_run(paths, run_id)
     if not terminals.is_own(run.get("terminal")):
         raise DispatchError(f"run {run_id} has no terminal")
-    at = time.time()
-    sh.term("terminal", "send", "--terminal", run["terminal"], "--text", text, "--enter")
+    with while_on(paths):
+        at = time.time()
+        sh.term("terminal", "send", "--terminal", run["terminal"], "--text", text, "--enter")
     write_json(paths.sent / f"{run_id}.json", at)  # a file of its own: merge may be writing the run record right now
 
 
@@ -944,6 +950,7 @@ def cmd_show_first(paths: Paths, run_id: str, words: str) -> None:
 
 def cmd_approve(paths: Paths, run_id: str, kind: str, words: str, to: str | None = None) -> list[str]:
     """Consent in the owner's words, without a question number ("publish demo-b to the site"). Returns the publishing targets."""
+    require_on(paths)
     if kind not in policy.KINDS:
         raise DispatchError(f"a consent is one of: {', '.join(policy.KINDS)}")
     places: list[str] = []
@@ -999,6 +1006,7 @@ def cmd_reject(paths: Paths, run_id: str, words: str) -> list[int]:
 
 
 def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
+    require_on(paths)  # before anything is recorded: the number stays open
     paths.ensure()
     sync_asks(paths)
     with file_lock(paths.state / "asks.lock"):
@@ -1055,19 +1063,33 @@ def require_on(paths: Paths) -> None:
             raise DispatchError(str(e))
 
 
-def merge_gates(sh: Shell, paths: Paths, run: dict, outside: str | None, home: repos.Home | None = None, since: str | None = None) -> None:
-    """After the rebase, before checks: the card is intact, the scope, independent validation, hygiene."""
+def is_off(paths: Paths) -> bool:
+    return bool(engine.info(paths.hub)) and switch.off(paths.state)
+
+
+@contextlib.contextmanager
+def while_on(paths: Paths):
+    """Around the very moment an agent is started or gets a message. `off` puts its mark first and then waits for this lock, so when it has
+    answered nothing more goes to the terminals; asked before a long preparation the switch would be an old answer."""
+    with file_lock(paths.state / "locks" / switch.LOCK, wait=RUN_LOCK_WAIT):
+        require_on(paths)
+        yield
+
+
+def merge_gates(sh: Shell, paths: Paths, run: dict, accepted: dict, home: repos.Home | None = None, since: str | None = None) -> None:
+    """After the rebase, before checks: the card is intact, the scope, secrets, independent validation, hygiene.
+
+    accepted — what the dispatcher let through, a reason for each: outside (files), new_checks (the command), not_secret ({code: why}). One never opens another's gate."""
     wt, hub = repos.folder(run), run["worktree"] if home else None
     try:
         card = policy.card_from_main(sh, wt, run["project"], home, hub)
         trunk = home.tip if home else places.MAIN
         if not (home and home.guest):  # a guest's card is in the workshop, and its repository's tidiness is its hosts' business
             own = policy.require_branch_cards(sh, wt, run["project"], card is not None, home, hub)
-            policy.require_same_checks(card, own, outside)
+            policy.require_same_checks(card, own, accepted.get("new_checks"))
             card = own if card is None else card
-        if not outside:
-            policy.require_scope(sh, run, card, wt, home, since)
-            gates.require_no_secrets(wt, since or trunk)
+        policy.require_scope(sh, run, card, wt, home, since, accepted.get("outside"))
+        gates.require_no_secrets(wt, since or trunk, hub, accepted.get("not_secret"))
         gates.require_validation(sh, card, paths.state, run["run_id"], wt, trunk)
         if not home or home.hygiene and not home.guest:
             gates.require_hygiene(sh, wt, hub, trunk, project_repo=bool(home))
@@ -1101,7 +1123,7 @@ def merge_lock(home: repos.Home | None) -> str:
     return f"merge-{home.repo}.lock" if home else "merge.lock"
 
 
-def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, outside: str | None = None) -> None:
+def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, new_checks: str | None = None) -> None:
     """The command is from the card on origin/main: a branch does not choose what checks it. From the branch — for a new project and when the
     dispatcher accepted a new command (policy.require_same_checks). The tests are the branch's code and run here, without a sandbox."""
     wt = Path(repos.folder(run))
@@ -1110,7 +1132,7 @@ def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, outs
         card = policy.card_from_main(sh, wt, run["project"], home, run["worktree"] if home else None)
     except policy.Refused as e:
         raise DispatchError(f"merge refused: {e}")
-    if not (home and home.guest) and (card is None or policy.checks_accepted(outside)):
+    if not (home and home.guest) and (card is None or new_checks):
         path = folder / "PROJECT.md"
         card = parse_card(path.read_text()) if path.is_file() else load_card(paths.hub, run["project"])
     checks = card.get("checks")
@@ -1125,11 +1147,13 @@ def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, outs
 
 
 def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, lock_wait: float = 1800,
-              approved: str | None = None, outside: str | None = None) -> str:
+              approved: str | None = None, outside: str | None = None, new_checks: str | None = None,
+              not_secret: dict[str, str] | None = None) -> str:
+    require_on(paths)
+    accepted = {k: v for k, v in (("outside", outside), ("new_checks", new_checks), ("not_secret", not_secret)) if v}
     if approved:
         cmd_approve(paths, run_id, "merge", approved)
     run = load_run(paths, run_id)
-    require_on(paths)
     if run.get("plain"):
         return plain.accept(sh, paths, run, no_checks, approved)
     home = merge_home(run, paths.hub)
@@ -1158,9 +1182,9 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             raise DispatchError(f"no new commits in branch {branch}")
         sha = sh.git(wt, "rev-parse", "HEAD")[1].strip()
         since = sh.git(wt, "merge-base", trunk, "HEAD")[1].strip() if guest else None  # a guest's branch may be behind the main one
-        merge_gates(sh, paths, run, outside, home, since)
+        merge_gates(sh, paths, run, accepted, home, since)
         if not no_checks:
-            run_checks(sh, paths, run, home, outside)
+            run_checks(sh, paths, run, home, new_checks)
         if not sha or sh.git(wt, "rev-parse", "HEAD")[1].strip() != sha:
             raise DispatchError("a new commit appeared in the branch during the checks — merge refused: repeat merge")
         if home:
@@ -1175,8 +1199,7 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             policy.use_approvals(run, "merge")
             run.pop("show_first", None)  # shown and accepted: what follows merges by itself
             run.update(state="merged", merged=sha, merged_at=now_iso())
-            if outside:
-                run["outside"] = outside
+            run.update(accepted)
         if guest:  # a guest does not touch the owner's copy or the main branch
             link = re.search(r"https?://\S+", err)
             return f"branch {to}, commit {sha[:10]}; not merged into {home.main}: a person opens the pull request" + (f": {link[0]}" if link else "")

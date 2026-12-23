@@ -89,6 +89,18 @@ def copy(source: Path, to: Path) -> None:
         raise Refused(f"the snapshot of {source} failed: {done.stderr.strip()[-300:]}")
 
 
+def remove(folder: Path, quiet: bool = True) -> None:
+    """Our own copy of a folder, with the folders in it that are closed to writing (0555): rmtree alone would leave them."""
+    for where, dirs, _ in os.walk(folder) if not folder.is_symlink() else ():
+        for path in (where, *(os.path.join(where, d) for d in dirs)):
+            if not os.path.islink(path) and os.lstat(path).st_mode & 0o700 != 0o700:
+                try:
+                    os.chmod(path, 0o700)
+                except OSError:
+                    pass  # rmtree says what is wrong
+    shutil.rmtree(folder, ignore_errors=quiet)
+
+
 def look(root: Path) -> dict[str, os.stat_result]:
     def failed(error):
         raise Refused(f"cannot read {error.filename}: {error.strerror}")
@@ -147,6 +159,8 @@ def prepare(path: Path, role: str, scope: str | None, base: str, paths, agent: s
     path = real(path)
     if role == "worker" or scope or base != "main":
         raise Refused("a project without git takes one agent at a time over the whole folder: --role lead or research, without --scope and --base")
+    if agent == "antigravity" and role != "research":
+        raise Refused("antigravity only reads an ordinary folder (--role research): its guards work only in the workshop's copy. To change files there — claude or codex")
     require_fit(path, paths.state, workshop.main_copy(paths.hub), workshop.copies_dir(hub=paths.hub))
     if not reads_a_copy(role, agent) and (why := trust.missing(path, agent)):
         raise Refused(f"folder {path} {why}")
@@ -200,7 +214,7 @@ def clone(path: Path, to: Path) -> None:
         raise Refused(f"not enough disk for a snapshot of {path}")
     copy(path, to)
     if found := changes(to, path):
-        shutil.rmtree(to, ignore_errors=True)
+        remove(to)
         raise Refused(f"{path} was changing during the snapshot ({', '.join(list(found)[:3])}): try again")
 
 
@@ -209,17 +223,17 @@ def take(state: Path, run_id: str, path: Path, runs: list[dict]) -> dict:
     before = state / "snapshots" / run_id / "before"
     for lost in (state / "snapshots").glob("*"):  # a start that failed after its snapshot left no run
         if not (state / "runs" / f"{lost.name}.json").exists() and not any(lost.glob("undone-*")):
-            shutil.rmtree(lost, ignore_errors=True)
+            remove(lost)
     root = identity(os.stat(path))
     try:
         clone(path, before)
     except Refused:
-        shutil.rmtree(before.parent, ignore_errors=True)
+        remove(before.parent)
         raise
     mine = [r for r in runs if folder_of(r) and real(folder_of(r)) == real(path) and Path(r["plain"]["snapshot"]).is_dir()]
     for old in mine[:max(0, len(mine) - KEEP + 1)]:
         gone = Path(old["plain"]["snapshot"])
-        shutil.rmtree(gone, ignore_errors=True)
+        remove(gone)
         if not any(gone.parent.glob("undone-*")):
-            shutil.rmtree(gone.parent, ignore_errors=True)
+            remove(gone.parent)
     return {"path": str(path), "snapshot": str(before), "root": root}

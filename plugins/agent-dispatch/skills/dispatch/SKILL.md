@@ -114,7 +114,7 @@ The watcher wakes you once a week to show that it is alive (once an hour in a ch
 
 1. Status shows `state: done` (a merged run with no live work shows only in `dispatch status --all`): check `shipped` (commit in `main`) or `nothing_to_ship`; the lead's summary is `reports/<run>.md` in the state folder (`python3 tools/dispatch/workshop.py state`).
 2. The lead didn't merge themselves (Codex and Antigravity never merge themselves) — `dispatch merge <run>`. A refusal (conflict, red check, files outside the scope, no `PASS`) — `dispatch send` to the lead with the reason; the lead fixes it.
-3. You don't take finished and verified work to the owner for consent: you merge and tell. The task needs files outside the run's scope — you decide: `dispatch merge <run> --outside "<why>"`. Research found a fix (section "To fix") — at once a lead with that task, not a question. "Show me first" — into "Waiting for you": `decide · merge <what> → go N: I merge`.
+3. You don't take finished and verified work to the owner for consent: you merge and tell. The task needs files outside the run's scope — you decide: `dispatch merge <run> --outside "<why>"`; a new check command — `--new-checks "<why>"`. Each flag opens only its own gate. "Looks like a secret" — look at that line yourself; surely made up — `--not-secret <code> "<why>"` for that finding, in doubt ask the owner. Research found a fix (section "To fix") — at once a lead with that task, not a question. "Show me first" — into "Waiting for you": `decide · merge <what> → go N: I merge`.
 4. After the merge — a line in "Completed" (what changed for the owner + commit) and `dispatch stop <run>`: it also removes the copy. It printed "the copy stays" — the reason is in `dispatch recover`: unmerged — `merge` or hand it to the lead; forgotten files — decide whether they are needed; don't delete the copy by hand.
 
 ## Failures
@@ -129,6 +129,6 @@ The watcher wakes you once a week to show that it is alive (once an hour in a ch
 - Open a question window (`AskUserQuestion`): while it is open, the watcher is stopped. A question goes as text, into "Waiting for you".
 - Ask the owner questions that the card and the rules answer.
 - Merge against a red check or the owner's words "show me first"; invent such a mark yourself.
-- Edit project files (the hook lets through only `PROJECT.md` and `docs/backlog.md`), use `--no-checks` without the owner's word or `--outside` without a stated reason.
+- Edit project files (the hook lets through only `PROJECT.md` and `docs/backlog.md`), use `--no-checks` without the owner's word or `--outside`, `--new-checks`, `--not-secret` without a stated reason.
 - Publish outward, spend money, delete data without the owner's "go".
 - Report status from memory: only from this turn's `dispatch status`.
