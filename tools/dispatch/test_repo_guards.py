@@ -41,15 +41,17 @@ class Guards(foreign.World):
         os.symlink(self.copy / "tools", self.inner / "game/link")
         self.assertIsNotNone(self.hook("scope-guard", "Write", {"file_path": str(self.inner / "game/link/x.py")}, self.copy))
 
-    def test_push_only_to_the_own_branch(self):
-        for command, why in self.each(("git push", "git push origin main", "git push origin HEAD", "git push origin HEAD:main", "git push origin HEAD:refs/heads/main",
-                        "git push origin wt/x:main", "git push origin --all", "git push --tags origin wt/x", "git push origin $B", "git push -f origin HEAD:wt/x",
-                        "cd ../.. && git push origin HEAD:main", "git push origin wt/x HEAD:main",
-                        "git push origin HEAD:wt/other-run", f"git push https:/{'/'}toys.example/x HEAD:{self.run_['branch']}"), self.bash):
+    def test_nothing_is_pushed_before_the_search_for_secrets(self):
+        own = self.run_["branch"]
+        cases = ("git push", "git push origin main", "git push origin HEAD:main", "git push origin wt/x:main", "git push origin --all", "git push origin $B",
+                 f"git push origin HEAD:{own}", f"git push -u origin {own} 2>&1 | tail -3", f"git push --dry-run origin HEAD:{own}", f"git -C {self.inner} push origin {own}",
+                 "cd ../.. && git push origin HEAD:main", f"git push https:/{'/'}toys.example/x HEAD:{own}", "git lfs push origin main", "git send-pack x HEAD:refs/heads/x")
+        for command, why in self.each(cases, self.bash):
             with self.subTest(command=command):
-                self.assertIsNotNone(why)
-        self.assertIsNone(self.bash(f"git push origin HEAD:{self.run_['branch']}"))
-        self.assertIsNone(self.bash(f"git push -u origin {self.run_['branch']} 2>&1 | tail -3"))
+                self.assertIn("only `dispatch merge` sends", why or "")
+        brief = Path(self.run_["brief"]).read_text()
+        self.assertNotRegex(brief, r"push origin HEAD|push.{0,12} only your own")
+        self.assertIn("Do not push", brief)
 
     def test_roundabout_push_and_commit(self):
         cases = ("git -c alias.p=push p origin HEAD:main", "git config alias.p 'push origin HEAD:main'", "git send-pack x HEAD:refs/heads/main",

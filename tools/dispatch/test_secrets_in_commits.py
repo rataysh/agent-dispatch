@@ -81,6 +81,28 @@ class TestOwn(td.MergeBase):
         self.merge(new_checks="a new command", outside="shared.txt is needed")
 
 
+class TestOwnRepository(foreign.World):
+    """`--own`: the only way to the server is after the search, and it takes the checked commit alone."""
+
+    def refs(self) -> list[str]:
+        return self.sh.git(self.root / "toys.git", "for-each-ref", "--format=%(refname)")[1].split()
+
+    def test_a_key_in_a_message_reaches_no_branch_of_the_server(self):
+        run = self.start()
+        self.commit(run, {"game/a.js": "1\n"}, f"Add a\n\nTried with {KEY}")
+        with self.assertRaisesRegex(core.DispatchError, "the message of a commit — AWS key"):
+            core.cmd_merge(self.sh, self.paths, run["run_id"])
+        self.assertEqual((self.refs(), self.log("toys", "--all")), (["refs/heads/main"], ["init"]))
+
+    def test_tags_do_not_leave_with_the_commit(self):
+        run = self.start()
+        self.commit(run, {"game/a.js": "1\n"}, "Add a")
+        td.git(self.root, "config", "--global", "push.followTags", "true")
+        td.git(run["repo_copy"], "tag", "-a", "v1", "-m", f"Tried with {KEY}", "HEAD")  # nobody has searched it
+        core.cmd_merge(self.sh, self.paths, run["run_id"])
+        self.assertEqual((self.refs(), self.log("toys")[0]), (["refs/heads/main"], "Add a"))
+
+
 class TestGuest(foreign.World):
     def setUp(self):
         super().setUp()

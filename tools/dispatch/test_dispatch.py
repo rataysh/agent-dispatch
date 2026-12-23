@@ -677,7 +677,7 @@ class TestMerge(MergeBase):
         self.commit(self.wt, "b.txt", "b\n")
         self.paths.hub = self.wt
         sha = core.cmd_merge(self.sh, self.paths, "x")
-        self.assertNotIn("not fast-forwarded", sha)
+        self.assertNotIn("NOT updated", sha)
         local = subprocess.run(["git", "rev-parse", "main"], cwd=self.repo, capture_output=True, text=True).stdout
         self.assertTrue(local.startswith(sha[:10]))
         self.assertTrue((self.repo / "b.txt").is_file())  # main's working tree is fast-forwarded, not only the ref

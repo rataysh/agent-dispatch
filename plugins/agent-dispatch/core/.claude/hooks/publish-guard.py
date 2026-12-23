@@ -8,7 +8,8 @@ format — tools/dispatch/README.md). This hook only knows how to recognise a co
   old records without ``targets`` open only the place they name). A damaged card closes everything;
 - ``never`` of a description — a tool nobody calls by hand, or a request, code or table that goes past the project's own
   command: closed in any chat (the tool — for roles). A request inside a script file is not seen here;
-- a known deploy tool (DEPLOYERS) that no project described — closed for roles.
+- a known deploy tool (DEPLOYERS), `npm publish` and an npm script named deploy, publish or release that no project described — closed for
+  roles. Any other way out (cargo publish, docker push, make deploy, a script of the project) is not recognised
 Descriptions are read from origin/main: a branch cannot weaken them. A damaged one, or no origin/main, closes every command of a
 role except reading, git and unittest, so that it can be repaired; ``never`` of the undamaged ones still holds in any chat.
 The dispatcher chat: only from the copy of the run that has the approval (within 24 h) — a "go" for one project does not
@@ -33,7 +34,7 @@ MODULES = ("unittest", "json.tool")
 def tool_reason(tool: str, book) -> str:
     whys = [r["why"] for r in book.never if r.get("tool") == tool]
     return f"do not call {tool} by hand: " + ("; ".join(whys) or "no project describes this publishing place (publish.json, "
-                                                "\"Publishing places\" in tools/dispatch/README.md)")
+                                                "\"Publishing places\" in tools/dispatch/README.md). Until then it is the person's own step: write needs_owner with the command")
 
 
 def fits(approval: dict, way: str) -> bool:

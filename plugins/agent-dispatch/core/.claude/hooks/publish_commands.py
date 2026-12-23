@@ -137,6 +137,48 @@ def closed_tool(argv: list[str], book) -> str | None:
     return None
 
 
+# what npm, pnpm, yarn and bun themselves put out, and scripts of a project that by their name do
+OUT = {"publish", "unpublish", "deprecate"}
+NPM_VALUE = {"--prefix", "-C", "--cwd", "--dir", "-w", "--workspace", "--filter", "-F", "--registry", "--tag", "--otp", "--access", "--scope", "--userconfig", "--cache", "--loglevel"}
+
+
+def by_name(script: str) -> bool:
+    """deploy, deploy:prod, site-deploy, publish, release:beta; deploy:check and build:release only prepare."""
+    words = [w for w in re.split(r"[^a-z0-9]+", re.sub(r"(?<=[a-z])(?=[A-Z])", "-", script).lower()) if w]
+    ready = words[-1:] in (["check"], ["test"], ["dry"]) or words[-2:] == ["dry", "run"]
+    return not ready and (bool({"deploy", "publish"} & set(words)) or words[:1] == ["release"])
+
+
+def npm_out(argv: list[str], described=()) -> str | None:
+    """`npm publish`, `npm run deploy` and the like: the words of the refusal, or None. described — scripts a place of the workshop speaks for."""
+    name, own = tool_name(argv[0]), argv[1:]
+    if name == "node":
+        script = "".join(own[own.index("--run") + 1:][:1]) if "--run" in own else ""
+        return f"node --run {script}" if by_name(script) and script not in described else None
+    words = after_values(own, NPM_VALUE)
+    if name in RUNNERS or words[:1] in (["exec"], ["x"], ["dlx"]):  # npx npm publish
+        inner = words if name in RUNNERS else words[1:]
+        return npm_out([inner[0], *own[own.index(inner[0]) + 1:]], described) if inner and tool_name(inner[0]) in MANAGERS else None
+    if name not in MANAGERS:
+        return None
+    if words[:1] == ["workspace"]:  # yarn workspace lib publish
+        words = words[2:]
+    elif words[:2] == ["workspaces", "foreach"]:
+        words = words[2:]
+    if name == "yarn" and words[:1] == ["npm"]:
+        words = words[1:]
+    first, second = (*words, "", "")[:2]
+    if {"--help", "-h"} & set(own):
+        return None
+    if first in OUT or (first == "dist-tag" and second in ("add", "rm", "remove")):
+        return None if "--dry-run" in own else f"{name} {first}"
+    runs = first in ("run", "run-script", "rum", "urn")
+    if name == "npm" and not runs or first == "deploy" and name == "pnpm" and second:  # pnpm deploy <folder> only copies files there
+        return None
+    script = second if runs else first
+    return f"{name} run {script}" if script not in described and script not in NOT_RUN and by_name(script) else None
+
+
 def script_place(rules, argv: list[str], words: list[str], cwd: Path) -> str | None:
     """The place whose script this is. The first script of the line counts: python3 a.py b.py runs a.py."""
     name = os.path.basename(argv[0])
@@ -156,6 +198,11 @@ def script_place(rules, argv: list[str], words: list[str], cwd: Path) -> str | N
     return None
 
 
+def closed_npm(argv: list[str], rules) -> str | None:
+    said = npm_out(argv, {rule["npm"] for _, rule in rules})
+    return said and "!" + said
+
+
 def channel(argv: list[str], cwd: Path, book) -> str | None:
     """Which way out this command is: a place, "!tool" or None."""
     name = os.path.basename(argv[0])
@@ -170,10 +217,13 @@ def channel(argv: list[str], cwd: Path, book) -> str | None:
         runs = bool({"run", "run-script", "rum", "urn"} & set(words)) or (name != "npm" and words[:1] not in (["add"], ["install"]))
         own = argv[:argv.index("--")] if "--" in argv else argv  # after -- are the script's own words
         passed = argv[argv.index("--") + 1:] if "--" in argv else ([] if name == "npm" else argv)  # npm keeps its own flags
-        return next((p for p, r in npm if runs and r["npm"] in own and not set(r.get("unless", [])) & set(passed)), None)
+        found = next((p for p, r in npm if runs and r["npm"] in own and not set(r.get("unless", [])) & set(passed)), None)
+        return found or closed_npm(argv, npm)
+    if name in RUNNERS:
+        return closed_npm(argv, npm)
     if name == "node" and "--run" in argv[:-1]:
         run = argv[argv.index("--run") + 1]
-        if found := next((p for p, r in npm if r["npm"] == run), None):
+        if found := next((p for p, r in npm if r["npm"] == run), None) or closed_npm(argv, npm):
             return found
     return script_place(rules, argv, words, cwd)
 

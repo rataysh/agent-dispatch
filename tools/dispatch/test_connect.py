@@ -135,6 +135,14 @@ class TestConnect(installed.Installed):
         self.sh.git(notes, "remote", "add", "elsewhere", "https://server.example/x")
         self.assertIn("git without a remote named origin", "\n".join(self.connect(notes, checks="none")))
 
+    def test_a_repository_in_a_folder_called_hub(self):
+        there = self.root / "work/hub"
+        self.sh.git(self.root, "clone", "-q", str(self.root / "toys.git"), str(there))
+        self.connect(there, name="my-hub", checks="none")
+        self.assertEqual((list(self.table_now()["repos"]), self.table_now()["projects"]["my-hub"]["repo"]), (["my-hub"], "my-hub"))
+        with self.assertRaisesRegex(connect.Refused, "--name"):
+            self.connect(there, checks="none")
+
     def test_codex_alone(self):
         self.trust()
         notes, nowhere = self.folder("my notes"), lambda name: None

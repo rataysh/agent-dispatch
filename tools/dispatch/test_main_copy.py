@@ -8,7 +8,7 @@ import dispatch_core as core  # noqa: E402
 import test_dispatch as td  # noqa: E402
 
 
-class TestMainCopy(td.MergeBase):
+class MainCopy(td.MergeBase):
     """workspace: main — a lead in the main copy, one per machine."""
 
     def setUp(self):
@@ -26,6 +26,8 @@ class TestMainCopy(td.MergeBase):
     def branch(self):
         return self.sh.git(self.repo, "rev-parse", "--abbrev-ref", "HEAD")[1].strip()
 
+
+class TestMainCopy(MainCopy):
     def test_one_lead_then_back_to_main(self):
         run = self.start()
         self.assertEqual(Path(run["worktree"]).resolve(), self.repo.resolve())

@@ -1146,6 +1146,9 @@ def run_checks(sh: Shell, paths: Paths, run: dict, home: repos.Home | None, new_
         raise DispatchError(f"check `{checks}` failed (code {code}) — merge refused:\n{tail}")
 
 
+ONLY_THIS = ("--no-follow-tags", "--recurse-submodules=check")  # exactly the checked commit: the person's settings may add tags and submodules nobody has searched
+
+
 def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, lock_wait: float = 1800,
               approved: str | None = None, outside: str | None = None, new_checks: str | None = None,
               not_secret: dict[str, str] | None = None) -> str:
@@ -1174,6 +1177,8 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             code, _, err = sh.git(where, "fetch", "origin", name)
             if code != 0:
                 raise DispatchError(f"git fetch: {clip(err, 300)}")
+        if run.get("main_copy") and (lost := main_copy.in_the_way(sh, wt, trunk)):
+            raise DispatchError(f"merge refused: {', '.join(lost[:5])} in {wt} is not in git, and the rebase would write over it: move it away and repeat")
         why = onto_main.guest(sh, wt, trunk, home.remote_branch(run_id)) if guest else onto_main.put(sh, wt, trunk)
         if why:
             raise DispatchError(f"merge refused: {why}")
@@ -1193,7 +1198,7 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             require_shippable(paths, run, approved)
             require_on(paths)
             to = home.remote_branch(run_id) if guest else home.main if home else "main"
-            code, out, err = sh.git(wt, "push", "origin", f"{sha}:refs/heads/{to}", timeout=1800 if guest else 300)  # exactly the checked commit
+            code, out, err = sh.git(wt, "push", *ONLY_THIS, "origin", f"{sha}:refs/heads/{to}", timeout=1800 if guest else 300)
             if code != 0:
                 raise DispatchError(f"push to {to} refused ({'rules or hooks of that repository' if guest else f'{to} moved ahead? repeat merge'}): {clip(err or out, 300)}")
             policy.use_approvals(run, "merge")
@@ -1204,7 +1209,7 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             link = re.search(r"https?://\S+", err)
             return f"branch {to}, commit {sha[:10]}; not merged into {home.main}: a person opens the pull request" + (f": {link[0]}" if link else "")
         note = update_local_main(sh, home.clone if home else paths.hub, home.main if home else "main")
-    return sha[:10] + (f" ({note})" if note else "")
+    return sha[:10] + (f"\n{note}" if note else "")
 
 
 def main_checkout(sh: Shell, any_checkout: Path, trunk: str = "main") -> Path | None:
@@ -1225,13 +1230,14 @@ def main_checkout(sh: Shell, any_checkout: Path, trunk: str = "main") -> Path | 
 
 
 def update_local_main(sh: Shell, hub: Path, trunk: str = "main") -> str:
-    """Fast-forward the local main to origin/main; if it fails — a short note, not an error."""
+    """Fast-forward the local main to origin/main. It is the person's own folder: what is in the way stays, and the answer is a note, not an error."""
     where = main_checkout(sh, hub, trunk)
     if where is not None:  # main is checked out: fast-forward there (git forbids fetching into a checked-out branch)
-        code, out, err = sh.git(where, "merge", "--ff-only", repos.tip(trunk))
-    else:
-        code, out, err = sh.git(hub, "fetch", "origin", f"{trunk}:{trunk}")
-    return "" if code == 0 else "local main is not fast-forwarded: " + clip(err or out, 120)
+        why = main_copy.forward(sh, where, repos.tip(trunk))
+        return why and (f"The work is sent. The person's folder is NOT updated: {where} — {why}\nNothing in it was touched. Files named here that git does not have are to be "
+                        f"moved away first: an ordinary `git pull` replaces an ignored file without asking. Then `git -C {where} merge --ff-only {main_copy.KEEP} origin/{trunk}`")
+    code, out, err = sh.git(hub, "fetch", "origin", f"{trunk}:{trunk}")
+    return "" if code == 0 else f"The work is sent. The local branch {trunk} is NOT updated: " + clip(err or out, 200)
 
 
 # ---------------------------------------------------------------- watcher

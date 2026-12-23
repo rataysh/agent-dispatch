@@ -86,7 +86,7 @@ def connect(paths, folder: str, name: str | None = None, own: bool = False, chec
             raise Refused(f"{clone} is an extra working copy of a repository: connect its main copy")
         repo = next((r for r, row in table.get("repos", {}).items() if plain.real(row.get("clone", "/nonexistent")) == clone), None)
         if repo is None:
-            repo = next(n for n in (slug(clone.name) or name, name, f"{name}-repo") if n not in table.get("repos", {}))
+            repo = next(n for n in (slug(clone.name), name, f"{name}-repo") if n not in ("", "hub", *table.get("repos", {})))
             main_branch = trunk(clone)
             table.setdefault("repos", {})[repo] = {"url": url, "clone": str(clone), **({"main": main_branch} if main_branch != "main" else {}),
                                                    **({"hygiene": False} if own else {"guest": True, "agents": programs(clone)})}

@@ -56,6 +56,14 @@ class TestCommands(Start):
         for closed in ("/repo/.git", str(self.paths.state), str(self.paths.runs), str(self.paths.status)):
             self.assertNotIn(closed, roots)  # consents, other runs' statuses and git hooks are closed
 
+    def test_a_relative_link_to_the_git_folder(self):
+        """worktree.useRelativePaths of git 2.48+: the sandbox needs the full path."""
+        (self.copy / ".git").write_text("gitdir: ../repo/.git/worktrees/copy\n")
+        shared = Path(self.tmp.name) / "repo/.git"
+        run = {"worktree": str(self.copy), "role": "lead"}
+        self.assertEqual(agents.git_store(run), (shared / "worktrees/copy", shared))
+        self.assertIn(str(shared / "objects"), agents.git_dirs(run))
+
     def test_antigravity_settings_and_guards(self):
         run, cmd, argv = self.launch("antigravity")
         self.assertIn("agy", argv)

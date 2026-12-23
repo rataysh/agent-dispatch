@@ -37,6 +37,15 @@ class TestPlain(installed.Installed):
         self.assertIn(f"dispatch undo {run['run_id']}", brief)
         self.assertNotIn("Commit", brief.split("## The project is an ordinary folder")[1])
 
+    def test_nothing_is_sent_from_the_folder(self):
+        """No merge here, so no search for secrets either: another remote of the folder is not a way out."""
+        run = self.start("notes")
+        for command in ("git push public main", f"git -C {self.notes} push", "gh repo create x --public --source . --push", "gh gist create a.txt", "gh release create v1"):
+            self.assertIsNotNone(self.hook("git-guard", "Bash", {"command": command}, self.notes), command)
+        for command in ("git status", "git log --oneline", "gh pr list"):
+            self.assertIsNone(self.hook("git-guard", "Bash", {"command": command}, self.notes), command)
+        self.assertIn("do not push", Path(run["brief"]).read_text())
+
     def test_one_agent_at_a_time(self):
         first = self.start("notes")
         self.live(first)

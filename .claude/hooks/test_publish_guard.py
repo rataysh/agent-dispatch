@@ -31,7 +31,7 @@ CLOSED = {"npm run site": "site", "npm --prefix projects/demo-site run site": "s
           "python3 -m deploy_shelf": "shelf", "P=tools/outbox/deploy_shelf.py; python3 $P | tail -5": "shelf"}
 
 
-class PublishGuardTests(HookCase):
+class Asked(HookCase):
     hook = "publish-guard.py"
     files, words = demo.FILES, demo.WORDS
 
@@ -59,6 +59,8 @@ class PublishGuardTests(HookCase):
              "approvals": [{"kind": "publish", "words": words, "what": what, "at": at,
                             **({} if targets is None else {"targets": targets})}]}))
 
+
+class PublishGuardTests(Asked):
     def test_closed_by_default(self):
         for (cmd, way), said in zip(CLOSED.items(), side_by_side(self.ask, CLOSED)):
             with self.subTest(cmd=cmd):
@@ -243,14 +245,6 @@ class PublishGuardTests(HookCase):
     def test_card_does_not_open_a_place_its_description_keeps(self):
         self.card("publish: [shelf]")
         self.assertIsNotNone(self.ask("python3 deploy_shelf.py"))
-
-    def test_deploy_tool_nobody_described_is_closed(self):
-        self.approve(targets=["site"])
-        for cmd in ("npx vercel --prod", "vercel", "vercel deploy", "netlify deploy --prod", "npx firebase deploy", "wrangler deploy", "npx wrangler rollback"):
-            for who in ({}, {"role": None, "session": "D"}):
-                self.assertIn("no project describes", self.ask(cmd, **who) or "", cmd)
-        for cmd in ("netlify --version", "firebase emulators:start", "wrangler dev", "npm install vercel", "npx wrangler deploy --dry-run"):
-            self.assertIsNone(self.ask(cmd), cmd)
 
     def test_deploy_tool_is_known_by_any_call(self):
         for cmd in ("npx firebase-tools@latest deploy --only hosting", "npx netlify-cli deploy --prod", "vercel ./dist", "vercel --cwd dist",

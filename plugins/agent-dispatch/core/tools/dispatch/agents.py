@@ -68,7 +68,7 @@ REPO_NOTE = """
 - The working folder is {cwd}; the project's repository `{name}` is inside the workshop's copy `{worktree}`: `{copy}`, the project's folder is `{where}`.
 - First read `CLAUDE.md` in the root of that repository and in the project's folder, and `{where}/PROJECT.md`: they add to the workshop's rules and do not weaken them. The stack's rules come by themselves.
 - Change and commit only in `{copy}` (`git -C {copy} …`), on branch `{branch}`. The workshop's own files and the other folders in `repos/` are read-only.
-- Only `dispatch merge` merges into `main`; `git push` — only your own branch: `git -C {copy} push origin HEAD:{branch}`.
+- Only `dispatch merge` sends anything to the server: first the search for secrets and the checks, then `main`. Do not push, your own branch neither; helpers take it from the local repository. It answers that the person's folder is NOT updated — put that and the reason into the report.
 - `checks` run in the project's folder. The workshop's tools are in `$UML_HUB/tools/…`.
 """
 
@@ -89,7 +89,7 @@ PLAIN_NOTE = """
 
 - The working folder is the project itself, `{path}`: you change the person's real files, there is no separate copy. Write only inside it; read freely.
 - Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, read-only.
-- A snapshot was taken before you started: `dispatch undo {run}` brings the folder back. Make no backup copies of your own, no `git init`, no commits.
+- A snapshot was taken before you started: `dispatch undo {run}` brings the folder back. Make no backup copies of your own, no `git init`, no commits; do not push, whatever remotes it has.
 - Nothing is merged into a branch. Finished — `"$UML_HUB/tools/dispatch/dispatch" merge`: it runs `checks` from the card and records the work as accepted; then `state: done`, `shipped: none`, `nothing_to_ship: the work is in the folder`.
 - Journal of problems: `$UML_STATE/problems/`. Helpers are only subagents of this chat: one agent works in the folder at a time.
 """
@@ -132,7 +132,7 @@ def git_store(run: dict) -> tuple[Path, Path] | None:
     link = Path(run.get("repo_copy") or run["worktree"]) / ".git"
     if not link.is_file():
         return None
-    own = Path(link.read_text().removeprefix("gitdir:").strip())
+    own = Path(os.path.normpath(link.parent / link.read_text().removeprefix("gitdir:").strip()))  # git 2.48+ may write it relative
     return own, own.parent.parent
 
 

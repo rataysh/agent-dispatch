@@ -71,10 +71,28 @@ class TestFirstRun(installed.Installed):
         home = Path(engine.info(self.person / "state/core")["home"])
         (home / "repos.json").write_text('{"repos": {"x": {"url": "https://server.example/x?access=FAKE"}}}')
         (self.source / "tools/dispatch/new.py").write_text("NEW = 1\n")
-        for command, event in (("refresh", "SessionStart"), ("claim", "UserPromptSubmit")):
-            p = self.call(sys.executable, "-B", self.source / "tools/dispatch/engine.py", command, stdin={"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"})
-            self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["hookEventName"], event)
+        said = {c: self.call(sys.executable, "-B", self.source / "tools/dispatch/engine.py", c, stdin={"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"})
+                for c in ("refresh", "claim")}
+        self.assertEqual(json.loads(said["claim"].stdout)["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+        self.assertIn("could not start", said["refresh"].stdout)
+        for p in said.values():
             self.assertNotIn("FAKE", p.stdout + p.stderr)
+
+    def test_an_error_of_the_update_and_the_memory_of_the_chat_are_one_answer(self):
+        """hook.sh adds what recall.py says as plain text: JSON before it could not be read, and the error was lost."""
+        self.appoint()
+        state = self.person / "state"
+        (state / "dispatcher.json").write_text(json.dumps({"session_id": "S"}, indent=1))
+        home = Path(engine.info(state / "core")["home"])
+        (home / "repos.json").write_text('{"repos": {"x": {"url": "https://server.example/x?access=FAKE"}}}')
+        hook = self.source.parent / "hooks/hook.sh"
+        hook.parent.mkdir()
+        hook.write_text((HERE.parent / "plugin/parts/hooks/hook.sh.in").read_text())
+        (self.source / "tools/dispatch/new.py").write_text("NEW = 1\n")
+        p = self.call("sh", hook, "start", stdin={"session_id": "S", "source": "compact", "cwd": "/"})
+        self.assertFalse(p.stdout.lstrip().startswith("{"), p.stdout)
+        self.assertIn("could not start", p.stdout)
+        self.assertIn("This chat is the hub dispatcher", p.stdout)
 
     def test_codex_without_a_session_gets_a_name_nobody_else_has(self):
         names = set()

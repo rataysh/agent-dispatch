@@ -267,9 +267,8 @@ def skipped(engine: Path) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if argv[:1] == ["appoint"]:
-        personal.settle(os.getcwd())
     if argv[:1] == ["appoint"]:  # Codex, when the person has not approved the hooks: their command asked for it in this chat
+        personal.settle(os.getcwd())
         if os.environ.get("UML_ROLE") or os.environ.get("CLAUDE_CODE_SESSION_ID") or switch.off(state_dir()):
             print(switch.HOW if switch.off(state_dir()) else "engine: only the person appoints the dispatcher, with the plugin's command", file=sys.stderr)
             return 1
@@ -290,8 +289,8 @@ def main(argv: list[str]) -> int:
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
     except Exception as e:  # noqa: BLE001 — a hook never gets in the way of the person's prompt, but says what is wrong
         text = address.hide(f"{workshop.BASE} could not start: {e}. Tell the person; do not work around it.")
-    if text:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "SessionStart" if argv[:1] == ["refresh"] else "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
+    if text:  # after refresh hook.sh goes on with plain text of recall.py: JSON before it could not be read
+        print(text if argv[:1] == ["refresh"] else json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}}, ensure_ascii=False))
     return 0
 
 

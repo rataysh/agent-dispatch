@@ -10,9 +10,10 @@ no keys and caches in git" was only prose. Denied:
   from origin/main;
 - the same through ``--config-env`` and the variables ``GIT_CONFIG…``, ``GIT_DIR``, ``GIT_WORK_TREE``;
 - ``git commit`` of Library/, Temp/, node_modules/, files of keys (tools/dispatch/secret_search.py), or of conflict markers.
-A run whose project lives in another repository (UML_REPO) commits only there and pushes only its own ``wt/…`` branch: main there takes
-work from ``dispatch merge`` alone; ``gh`` for it does not touch pull requests, releases and settings.
-A researcher (UML_ROLE=research) does not commit, merge or push at all. A plain push to main is allowed on purpose.
+A run whose project lives in another repository (UML_REPO) commits only there. It pushes nothing, its own ``wt/…`` branch neither: a push is
+before the search for secrets, and only ``dispatch merge`` sends after it. The same for an ordinary folder (UML_PLAIN), whatever remotes it
+has. ``gh`` for both does not touch pull requests, releases and settings.
+A researcher (UML_ROLE=research) does not commit, merge or push at all. In the workshop itself a plain push is allowed on purpose, nobody searches it.
 Roles: UML_ROLE (lead, worker) or the chat of dispatcher.json; an ordinary chat passes. The guard failed — denied.
 
     printf '{"tool_name":"Bash","tool_input":{"command":"git push -f"}}' | UML_ROLE=lead .claude/hooks/git-guard.py
@@ -120,6 +121,8 @@ GH = {"pr": {"view", "list", "diff", "checks", "status"}, "run": {"view", "list"
       "issue": {"view", "list", "create", "comment", "edit", "status"}, "repo": {"view", "list"}, "release": {"view", "list"}, "auth": {"status"},
       "workflow": {"view", "list"}, "label": {"list"}, "search": None, "status": None, "browse": None, "version": None, "help": None}
 API_READS = re.compile(r"(?:-H|--header=)(?:Accept|X-GitHub-Api-Version):.*|-i|--include|--paginate|--slurp|--silent|--verbose|-XGET|--method=GET|(?:-q|--jq|-t|--template|--cache|--hostname)(?:=.*)?")
+NO_PUSH = {"UML_REPO": "only `dispatch merge` sends to the server: the search for secrets and the checks come first, and a push cannot be taken back. Commit to your branch",
+           "UML_PLAIN": "nothing is sent from an ordinary folder: no search for secrets stands here. Leave the work in the folder; to send it is the person's step, write needs_owner"}
 WRITES = ("commit", "am", "cherry-pick", "merge", "rebase", "revert", "push")
 
 
@@ -153,34 +156,27 @@ def hidden_commands(sub: str, args: list[str]) -> list[str]:
     return [" ".join(a for a in args[args.index(lead) + 1:] if a != "--recursive")] if lead in args else []
 
 
+def sends(sub: str, args: list[str]) -> bool:
+    return sub in ("push", "send-pack", "http-push") or (sub in ("subtree", "lfs") and "push" in args)
+
+
 def foreign_call(argv: list[str], sub: str, args: list[str], data: dict) -> str | None:
     """Ways around the names of commands. Catches slips; a determined agent is stopped only by the rules of the server."""
     before = argv[1:len(argv) - len(args) - 1]
     if any(re.match(r"(?:--config-env=)?alias\.", a, re.I) for a in (*before, *(args if sub == "config" else []))):
         return "git aliases hide what runs: write the whole command"
-    if sub in ("send-pack", "http-push") or (sub == "subtree" and "push" in args):
-        return "only `dispatch merge` merges into the project's repository"
     if sub in WRITES and any(a.startswith(("--git-dir", "--work-tree")) for a in before):
         return "name the repository with `git -C <folder>`: with --git-dir it is not clear where the commit goes"
     return next(filter(None, (decide({**data, "tool_input": {"command": c}}) for c in hidden_commands(sub, args) if c)), None)
 
 
 def foreign_problem(sub: str, args: list[str], repo: Path, env) -> str | None:
-    """A run of another repository: commits stay in its copy, a push goes to its own branch."""
+    """A run of another repository: commits stay in its copy."""
     own, here = Path(os.path.realpath(env["UML_REPO"])), Path(os.path.realpath(repo))
     if sub in WRITES and sub != "push" and here != own and own not in here.parents:
         temp = [Path(os.path.realpath(t)) for t in (tempfile.gettempdir(), "/tmp")]
         if not any(t in here.parents for t in temp):
             return f"commit only in {own} in this run: `git -C {own} …`. The other folders of the copy are for reading"
-    if sub == "push" and env.get("UML_BRANCH"):
-        return "only `dispatch merge` pushes to this repository: checks first, then the branch"
-    if sub == "push":
-        remote, *refs = [a for a in hooklib.no_redirects(args) if not a.startswith("-")] or [""]
-        mine = f"wt/{env.get('UML_RUN')}"
-        ends = [r.rpartition(":")[2].removeprefix("refs/heads/") for r in refs]
-        wide = {"--all", "--branches", "--tags", "--follow-tags", "--delete", "--prune"} & set(args) or "d" in short_flags(args, "o")
-        if wide or remote != "origin" or not refs or any(e != mine for e in ends):
-            return f"only `dispatch merge` merges into main of this repository; your own branch: `git -C {own} push origin HEAD:{mine}`"
     return None
 
 
@@ -211,11 +207,11 @@ def decide(data: dict) -> str | None:
         return None
     if "git" in names and GIT_ENV.search(hooklib.strip_heredocs(data["tool_input"]["command"])):
         return "do not set GIT_CONFIG…, GIT_DIR or GIT_WORK_TREE to change git's settings or folder: write `git -C <folder> …`"
-    foreign = os.environ.get("UML_REPO") and os.environ.get("UML_ROLE")
+    apart = next((k for k in NO_PUSH if os.environ.get(k) and os.environ.get("UML_ROLE")), None)  # the project is not in the workshop
     research = hooklib.role(data) == "research"
     added = []
     for argv, cwd in calls:
-        if foreign and os.path.basename(argv[0]) == "gh" and (why := gh_problem(argv[1:], bool(os.environ.get("UML_BRANCH")))):
+        if apart and os.path.basename(argv[0]) == "gh" and (why := gh_problem(argv[1:], bool(os.environ.get("UML_BRANCH")))):
             return why
         call = parse(argv, cwd)
         if not call:
@@ -232,7 +228,9 @@ def decide(data: dict) -> str | None:
             return "do not move origin/main yourself, only origin does: cards and publishing places are read from it. Update: `git fetch origin`"
         if sub == "push" and (why := push_problem(flags)):
             return why
-        if foreign and (why := foreign_call(argv, sub, args, data) or foreign_problem(sub, args, repo, os.environ)):
+        if apart and sends(sub, args):
+            return NO_PUSH[apart]
+        if apart and (why := foreign_call(argv, sub, args, data)) or apart == "UML_REPO" and (why := foreign_problem(sub, args, repo, os.environ)):
             return why
         if sub == "reset" and "--hard" in flags and any(REMOTE.match(a) for a in flags):
             return "`reset --hard origin` erases commits and changes: `git pull --rebase` or a separate `git revert`"
