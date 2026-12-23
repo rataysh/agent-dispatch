@@ -1177,9 +1177,13 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
             code, _, err = sh.git(where, "fetch", "origin", name)
             if code != 0:
                 raise DispatchError(f"git fetch: {clip(err, 300)}")
-        if run.get("main_copy") and (lost := main_copy.in_the_way(sh, wt, trunk)):
+        try:
+            lost = main_copy.in_the_way(sh, wt, trunk) if run.get("main_copy") else []
+        except main_copy.Busy as e:
+            raise DispatchError(f"merge refused: {e}")
+        if lost:
             raise DispatchError(f"merge refused: {', '.join(lost[:5])} in {wt} is not in git, and the rebase would write over it: move it away and repeat")
-        why = onto_main.guest(sh, wt, trunk, home.remote_branch(run_id)) if guest else onto_main.put(sh, wt, trunk)
+        why = onto_main.guest(sh, wt, trunk, home.remote_branch(run_id)) if guest else onto_main.put(sh, wt, trunk, bool(run.get("main_copy")))
         if why:
             raise DispatchError(f"merge refused: {why}")
         code, ahead, _ = sh.git(wt, "rev-list", "--count", f"{trunk}..HEAD")

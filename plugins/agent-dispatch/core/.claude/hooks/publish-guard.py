@@ -8,8 +8,9 @@ format — tools/dispatch/README.md). This hook only knows how to recognise a co
   old records without ``targets`` open only the place they name). A damaged card closes everything;
 - ``never`` of a description — a tool nobody calls by hand, or a request, code or table that goes past the project's own
   command: closed in any chat (the tool — for roles). A request inside a script file is not seen here;
-- a known deploy tool (DEPLOYERS), `npm publish` and an npm script named deploy, publish or release that no project described — closed for
-  roles. Any other way out (cargo publish, docker push, make deploy, a script of the project) is not recognised
+- a known deploy tool (DEPLOYERS) that no project described, and a command of npm, pnpm, yarn, bun or npx with publish, deploy or release in it,
+  a script's name included, unless it is on the short list of safe ones — closed for roles. When it is not clear what runs — closed too.
+  Any other way out (cargo publish, docker push, make deploy, a script with another name) is not recognised: this is a guard against a mistake
 Descriptions are read from origin/main: a branch cannot weaken them. A damaged one, or no origin/main, closes every command of a
 role except reading, git and unittest, so that it can be repaired; ``never`` of the undamaged ones still holds in any chat.
 The dispatcher chat: only from the copy of the run that has the approval (within 24 h) — a "go" for one project does not
@@ -24,6 +25,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402  puts tools/dispatch on the path
 import places  # noqa: E402
+from package_commands import MANAGERS, NOT_KNOWN, RUNNERS  # noqa: E402
 from publish_commands import READERS, goes_past, shell_lines, way_of  # noqa: E402
 
 REPAIR = (READERS | {"cd", "pushd", "echo", "printf", "true", "false", "pwd", "dispatch", "sort", "uniq", "cut", "tr", "jq", "test", "[", "[[",
@@ -32,6 +34,13 @@ MODULES = ("unittest", "json.tool")
 
 
 def tool_reason(tool: str, book) -> str:
+    if tool.startswith(NOT_KNOWN):
+        return (f"cannot tell what `{tool[1:]}` runs, and it has a word of publishing in it: an option this guard does not know stands before the command, and the next "
+                "word may be its value. Write options as --name=value or after the command")
+    if tool.split()[0] in (*MANAGERS, *RUNNERS, "node"):
+        return (f"`{tool}` looks like publishing (publish, deploy or release in the command or in the script's name), and no project describes this publishing place "
+                "(publish.json, \"Publishing places\" in tools/dispatch/README.md). Pass: reading, install, test, lint, build, `npm publish --dry-run`. If it only prepares "
+                "files, run what the script does directly; if it does publish, it is the person's own step: write needs_owner with the command")
     whys = [r["why"] for r in book.never if r.get("tool") == tool]
     return f"do not call {tool} by hand: " + ("; ".join(whys) or "no project describes this publishing place (publish.json, "
                                                 "\"Publishing places\" in tools/dispatch/README.md). Until then it is the person's own step: write needs_owner with the command")

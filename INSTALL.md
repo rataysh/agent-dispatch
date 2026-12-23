@@ -25,7 +25,7 @@ python3 -c 'import re, subprocess, sys; sys.exit(tuple(map(int, re.findall(r"\d+
 Then one message: what it is (one chat that takes tasks and starts agents); the programs you will install, or "nothing"; three or four lines from README "Safety"; two of them are always there:
 
 - agents run commands with the person's rights and without asking;
-- publishing is not closed in general. Claude agents are refused known commands only: `npm publish`, npm scripts named deploy, publish or release, `vercel`, `netlify`, `firebase`, `wrangler`. `cargo publish`, `docker push`, `make deploy`, a project's own script go through if the computer is logged in there.
+- the guard on publishing is against an agent's accident, it is not a security border. Claude agents are refused commands of npm, pnpm, yarn, bun and npx with publish, deploy or release in them, and deploys by `vercel`, `netlify`, `firebase`, `wrangler`. A project's own script, a script with another name, a direct request to a server, `cargo publish`, `docker push`, `make deploy` are not recognised. The real protection: do not stay logged in here to npm and to servers the agents do not need.
 
 Wait for a clear yes.
 
@@ -61,6 +61,6 @@ codex plugin add agent-dispatch@agent-dispatch
 ## 4. Tell the person
 
 1. Open a **new** chat and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`; at its start Codex asks to review the plugin's hooks). You cannot do it for them: only the person appoints the dispatcher.
-2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. If they ask to connect a repository as their own, finished work goes straight into its main branch, and their folder with that branch is brought up to date. Limits: README "Limits of `connect`". The first start takes up to a minute more: it builds the terminal holder.
+2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. If they ask to connect a repository as their own, finished work goes straight into its main branch, and their folder with that branch is brought up to date, unless a file git does not have or an edit there is in the way: then the folder stays as it was, and the dispatcher says so. Limits: README "Limits of `connect`". The first start takes up to a minute more: it builds the terminal holder.
 3. Off and on: `/agent-dispatch:off`, `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`). Removal: README "Switch off, update, remove".
 4. What you installed, and every step that was not done or not checked.

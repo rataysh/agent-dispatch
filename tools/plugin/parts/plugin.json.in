@@ -1,6 +1,6 @@
 {
   "name": "agent-dispatch",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "One chat runs many others: a dispatcher starts an agent per task in its own terminal, brings its questions as a numbered list, checks and merges the result.",
   "author": { "name": "rataysh" },
   "homepage": "https://github.com/rataysh/agent-dispatch",

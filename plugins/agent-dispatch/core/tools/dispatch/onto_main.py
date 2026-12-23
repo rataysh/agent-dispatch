@@ -28,16 +28,22 @@ def guest(sh, wt, trunk: str, remote: str) -> str:
     return put(sh, wt, trunk)
 
 
-def put(sh, wt, trunk: str = MAIN) -> str:
+def put(sh, wt, trunk: str = MAIN, persons: bool = False) -> str:
     """'' — the branch stands on origin/main; otherwise the reason of the refusal, the branch is as before.
 
     A rebase drops merge commits together with the conflicts resolved in them, and the built dist/ stumbles again.
-    Such a branch moves as a whole: the same file tree in one commit. That is what the gates and checks look at."""
+    Such a branch moves as a whole: the same file tree in one commit. That is what the gates and checks look at.
+    persons — wt is the person's own folder: git must not carry files after a renamed folder to paths main_copy.in_the_way has not looked at."""
     code, merges, err = sh.git(wt, "rev-list", "--merges", f"{trunk}..HEAD")
     if code != 0:
         return f"git rev-list: {err.strip()}"
+    code, _, err = sh.git(wt, "merge-base", "--is-ancestor", trunk, "HEAD")
+    if code not in (0, 1):
+        return f"git merge-base: {err.strip()}"
+    if code == 0:  # main is already inside: no file changes
+        return squash(sh, wt, trunk) if merges.strip() else ""
     how = ("merge", "--no-edit") if merges.strip() else ("rebase",)
-    code, out, err = sh.git(wt, *how, trunk)  # main is already inside — changes nothing
+    code, out, err = sh.git(wt, *(("-c", "merge.directoryRenames=false") if persons else ()), *how, trunk)
     if code != 0:
         sh.git(wt, how[0], "--abort")
         return f"conflict when rebasing onto {short(trunk)}: {' '.join((out + err).split())[:300]}. What to do — {HOW.format(short(trunk))}"

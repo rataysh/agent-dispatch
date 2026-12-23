@@ -17,24 +17,61 @@ class UndescribedTests(test_publish_guard.Asked):
         for cmd in ("netlify --version", "firebase emulators:start", "wrangler dev", "npm install vercel", "npx wrangler deploy --dry-run"):
             self.assertIsNone(self.ask(cmd), cmd)
 
+    def closed(self, sends, why="no project describes"):
+        for who in ({}, {"role": None, "session": "D"}):  # the lead and the dispatcher
+            for cmd, said in zip(sends, side_by_side(lambda c: self.ask(c, **who), sends)):
+                with self.subTest(cmd=cmd, who=who):
+                    self.assertIn(why, said or "")
+
+    def free(self, cmds):
+        for who in ({}, {"role": None, "session": "D"}):
+            for cmd, said in zip(cmds, side_by_side(lambda c: self.ask(c, **who), cmds)):
+                with self.subTest(cmd=cmd, who=who):
+                    self.assertIsNone(said)
+
     def test_npm_publishing_nobody_described_is_closed(self):
-        sends = ("npm publish", "npm publish --access public", "npm --prefix lib publish", "npm publish ./lib --tag next", "npm -w lib publish", "npm --registry https://r.example publish",
-                 "pnpm publish", "pnpm -r publish", "pnpm --filter lib publish", "yarn publish", "yarn npm publish", "yarn workspace lib npm publish",
-                 "yarn workspaces foreach -A npm publish", "bun publish", "npx npm publish", "npm exec -- npm publish", "npm unpublish lib@1", "npm deprecate lib old",
-                 "npm dist-tag add lib@1 latest", "npm run deploy", "npm run deploy:prod", "npm run-script publish", "npm run release", "npm run site-deploy", "npm run deployProd",
-                 "npm --prefix web run deploy", "npm run deploy -- --dry-run", "yarn deploy", "yarn run release", "pnpm run deploy", "pnpm deploy", "bun run deploy", "node --run deploy",
-                 "npm run build && npm run deploy", "CI=1 npm publish", "bash -c 'npm publish'", "npm run build-and-deploy")
-        for cmd, said in zip(sends, side_by_side(self.ask, sends)):
-            with self.subTest(cmd=cmd):
-                self.assertIn("no project describes", said or "")
-        self.assertIn("no project describes", self.ask("npm publish", role=None, session="D") or "")
+        self.closed((
+            "npm publish", "npm publish --access public", "npm --prefix lib publish", "npm publish ./lib --tag next", "npm -w lib publish", "npm --registry https://r.example publish",
+            "pnpm publish", "pnpm -r publish", "pnpm --filter lib publish", "yarn publish", "yarn npm publish", "yarn workspace lib npm publish",
+            "bun publish", "npx npm publish", "npm exec -- npm publish", "npm unpublish lib@1", "npm deprecate lib old",
+            "npm dist-tag add lib@1 latest", "npm run deploy", "npm run deploy:prod", "npm run-script publish", "npm run release", "npm run site-deploy", "npm run deployProd",
+            "npm --prefix web run deploy", "npm run deploy -- --dry-run", "yarn deploy", "yarn run release", "pnpm run deploy", "pnpm deploy", "bun run deploy", "node --run deploy",
+            "npm run build && npm run deploy", "CI=1 npm publish", "bash -c 'npm publish'", "npm run build-and-deploy"))
         self.assertIsNone(self.ask("npm publish", role=None), "an ordinary chat is not ours")
-        free = ("npm publish --dry-run", "npm publish --help", "npm pack", "npm view lib dist-tags", "npm dist-tag ls lib", "npm run build", "npm run build:release", "npm run deploy:check",
-                "npm run deploy:dry-run", "npm test -- publish", "npm install publish", "npm run lint deploy", "npm run test -- --grep deploy", "pnpm deploy ./out", "yarn add release", "npm ci",
-                "npm explain deploy", "npm help publish", "grep -n publish package.json", "npm run published-list", "yarn workspace lib build", "npm version patch")
-        for cmd, said in zip(free, side_by_side(self.ask, free)):
-            with self.subTest(cmd=cmd):
-                self.assertIsNone(said)
+
+    def test_a_word_of_sending_stops_whatever_is_around_it(self):
+        self.closed((
+            "npm run deploy:test", "npm run redeploy", "npm run deployprod", "npm run deploy -- --help", "corepack pnpm publish",  # the audit of 0.4.2
+            "npm run deploy:check", "npm run build:release", "npm run test:deploy", "npm run published-list", "npm run RELEASE", "npm run deploy --dry-run", "pnpm run deploy --help",
+            "corepack pnpm@9 -r publish", "corepack yarn deploy", "node /opt/npm/bin/npm-cli.js publish", "node .yarn/releases/yarn-4.5.0.cjs npm publish", "npx npm@10 publish",
+            "NPM publish", "yarnpkg publish", "npm publ", "npm unpub lib@1", "npm depr lib old", "npm distTag add lib@1 latest", "yarn tag add lib@1 latest", "node --run=deploy:test",
+            "npm publish --dry-run=false", "npm publish --dry-run false", "npm publish --no-dry-run", "npm publish --dry-run --no-dry-run", "npm publish -- --dry-run", "npm publish --tag --dry-run",
+            "npm publish --help false", "npm dist-tag add lib@1 latest --dry-run", "npm deprecate lib old --dry-run", "yarn publish --dry-run", "npm exec npm publish --dry-run",
+            "npx semantic-release", "npx lerna publish", "npx nx release", "npm exec -- changeset publish", "pnpm dlx release-it", "npx tsx tools/deploy.ts", "bun tools/deploy.ts",
+            "npm run ship -- deploy", "pnpm run ship -F deploy", "npx tsx x.ts -p deploy", "npx -c 'npm publish'", "npm exec --call='npm run deploy'", "npm run build deploy", "pnpm -w publish test", "pnpm deploy ./out", "npm run deploy > test.log", "npm > test.log publish", "xargs npm publish"))
+
+    def test_when_it_is_not_clear_what_runs_it_is_closed(self):
+        self.closed(("npm --fetch-retries 3 publish", "npm --fetch-retries 3 run deploy", "npm --otp 1 deprecate lib old", "npm --foo test publish", "npm run --foo test deploy", "npm --silent false publish",
+                     "npm --prefix --json publish test", "pnpm --reporter silent publish", "yarn workspaces foreach -A npm publish", "npx --foo wrangler deploy --dry-run", "npm --foo 3 publ"),
+                    "cannot tell what")
+
+    def test_ordinary_work_reading_and_a_real_dry_run_pass(self):
+        self.free((
+            "npm publish --dry-run", "npm publish --help", "npm publish -h", "npm --dry-run publish", "npm publish ./lib --dry-run", "npm publish --access public --dry-run",
+            "npm unpublish lib@1 --dry-run", "pnpm publish --dry-run", "bun publish --dry-run", "npx npm publish --dry-run", "npm exec -- npm publish --dry-run",
+            "npm pack", "npm view lib dist-tags", "npm dist-tag ls lib", "npm dist-tag ls release", "npm run", "npm run build", "npm run build:web",
+            "npm test", "npm test -- publish", "npm t release", "npm run test -- --grep deploy", "npm run test:unit -- deploy", "npm run lint deploy", "yarn lint deploy", "pnpm test release",
+            "npm run build -- --release", "npm run build -- --mode release", "npm run build -- --release > release.log", "npm run dev > deploy.log", "npm run build 2>&1 | tee release.log",
+            "npm --prefix apps/release run dev", "npm run dev --workspace=release-notes", "pnpm --filter deploy-tools run dev", "yarn workspace release-notes build", "npm -w deploy-tools test",
+            "npm install publish", "npm i -D semantic-release", "npm install --foo release", "npm ci", "yarn add release", "pnpm add release-it", "bun add deploy-tool", "npm uninstall release-it",
+            "npm explain deploy", "npm help publish", "npm audit", "npm version patch", "npm version prerelease", "npm pkg get scripts.deploy", "npm search deploy", "npm --fetch-retries 3 install",
+            "npm --fetch-retries 3 test", "npm --loglevel warn run build", "npx eslint src/release", "npx --yes prettier --check docs/deploy.md", "npx vitest deploy", "npx tsc -p release", "npx http-server", "npx -c 'eslint src/release'", "npx --prefix apps/release vite build",
+            "corepack enable", "corepack pnpm install", "node --run build", "node --run test -- deploy", "node tools/check.js deploy", "grep -n publish package.json", "npm run dist", "npm run display"))
+
+    def test_the_refusal_says_what_to_do(self):
+        self.assertIn("--name=value", self.ask("npm --fetch-retries 3 publish"))
+        self.assertIn("npm run build:release", self.ask("npm run build:release"))
+        self.assertIn("run what the script does directly", self.ask("npm run build:release"))
 
     def test_a_described_npm_script_is_judged_by_its_description(self):
         path = self.hub / "publish/demo-a.json"
@@ -42,7 +79,19 @@ class UndescribedTests(test_publish_guard.Asked):
         self.card("publish: [site]")
         for cmd in ("npm run deploy", "npm run deploy -- --dry-run", "yarn deploy"):
             self.assertIsNone(self.ask(cmd), cmd)
-        self.assertIn("no project describes", self.ask("npm run release") or "")
+        self.closed(("npm run release", "npm run deploy:test", "npm publish deploy", "npm run release deploy", "npm publish"))
+        self.closed(("npm --fetch-retries 3 run deploy",), "cannot tell what")
+
+    def test_consent_opens_the_described_script_only(self):
+        path = self.hub / "publish/demo-a.json"
+        path.write_text(path.read_text().replace('"npm": "site"', '"npm": "deploy:test"'))
+        self.card("publish: none")
+        for cmd in ("npm run deploy:test", "corepack yarn deploy:test", "node --run=deploy:test"):
+            self.assertIn('"site"', self.ask(cmd) or "", cmd)
+        self.approve(targets=["site"])
+        for cmd in ("npm run deploy:test", "corepack yarn deploy:test", "node --run=deploy:test"):
+            self.assertIsNone(self.ask(cmd), cmd)
+        self.closed(("npm run deploy", "npm publish", "npm run release"))
 
 
 if __name__ == "__main__":
