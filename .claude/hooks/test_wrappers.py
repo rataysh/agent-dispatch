@@ -11,7 +11,9 @@ from hooklib import commands  # noqa: E402
 LINES = ("npx -c '%s'", "npx --call='%s'", "npx --call '%s'", "npx --cal='%s'", "npx -y -p x -c '%s'", "npm exec -c '%s'", "npm exec --call '%s'", "npm x --call='%s'", "npm --call='%s' exec",
          "npx npm@10 exec -c '%s'", "corepack pnpm exec -c '%s'", "node /opt/npm-cli.js exec -c '%s'", "NPX -c '%s'", "npx -c 'cd lib; %s'", "npx -c \"sh -c '%s'\"", "npx -c \"npx -c '%s'\"",
          "sh -c \"npx -c '%s'\"", "echo \"$(npx -c '%s')\"", "script -qc '%s' /dev/null", "parallel '%s' ::: 1", "parallel ::: '%s'", "find . -exec npx -c '%s' ;", "npx concurrently 'x y' '%s'",
-         "git rebase -x '%s' main", "git -C . rebase --exec='%s' main", "git submodule foreach '%s'", "npx cross-env-shell '%s'")
+         "git rebase -x '%s' main", "git -C . rebase --exec='%s' main", "git submodule foreach '%s'", "npx cross-env-shell '%s'",
+         "npx -yc '%s'", "npm exec -yc '%s'", "npm -yc '%s' exec", "npx --foo 3 -c '%s'", "npx some-tool -c '%s'", "script /dev/null -c '%s'", "script -c '%s'", "script --command='%s' log",  # the audit of 0.4.6
+         "git bisect run sh -c '%s'", "git submodule foreach sh -c '%s'", "npx nodemon --exec '%s'")
 WORDS = ("npx %s", "npx -y %s", "npx --foo 3 %s", "npm exec -- %s", "npm --prefix lib exec -- %s", "pnpm exec %s", "pnpm -r exec %s", "pnpm %s", "yarn exec %s", "yarn workspace lib exec %s", "bun x %s",
          "xargs %s", "xargs -0 %s", "xargs -I {} %s", "xargs -0n1 -P4 %s", "find . -name x -exec %s \\;", "find . -execdir sh -c '%s' \\;", "script -q log %s", "arch -x86_64 %s", "setsid -w %s",
          "parallel -j 2 %s ::: 1", "npx cross-env A=1 %s", "npx dotenv -e .env -- %s", "dotenv -e .env %s", "npx dotenvx run -- %s", "time -p %s", "git bisect run %s", "arch -x86_64 xargs env A=1 %s")
@@ -26,12 +28,23 @@ class SeenTests(unittest.TestCase):
 
     def test_words_of_an_ordinary_command_are_not_a_command(self):
         for cmd in ("npx jest -c git push", "npx jest -- git push", "npm run lint git push", "npm test -- git push", "yarn lint git push", "npm install git push", "pnpm add git push",
-                    "find . -name git -exec grep push {} +", "npx prettier --check git push", "npx -c 'echo git push'", "xargs grep git push", "xargs -I git grep push", "script git push", "git log --grep 'git push'"):
+                    "find . -name git -exec grep push {} +", "npx prettier --check git push", "npx -c 'echo git push'", "xargs grep git push", "xargs -I git grep push", "script git push", "git log --grep 'git push'",
+                    "npm test -c 'git push'", "npm run lint -c 'git push'", "npm test -- -c 'git push'", "npx jest -c 'git push'", "npx jest -- -c 'git push'", "npm exec -- jest -c 'git push'", "yarn jest -c 'git push'",
+                    "yarn test -c 'git push'", "npx npm test -- -c 'git push'", "script -q /dev/null jest -c 'git push'"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(any(a[:2] == ["git", "push"] for a, _ in commands(cmd, "/r")), commands(cmd, "/r"))
 
+    def test_script_of_macos_keeps_the_command_with_its_own_c(self):
+        for cmd in ("script -q /dev/null git -c a=b push -f", "script -t 0 /dev/null git -c a=b push -f"):
+            self.assertIn((["git", "-c", "a=b", "push", "-f"], Path("/r")), commands(cmd, "/r"), cmd)
+
+    def test_a_long_chain_of_unclear_options_does_not_multiply(self):
+        chain = " ".join(f"npx --u{i}" for i in range(16))
+        self.assertLess(len(commands(chain + " git push -f", "/r")), 500)
+        self.assertTrue(any(a[:2] == ["git", "push"] for a, _ in commands("npx --u0 npx --u1 npx --u2 git push -f", "/r")))
+
     def test_the_folder_of_the_manager_is_followed(self):
-        for cmd in ("pnpm -C a exec git status", "pnpm --dir=a exec git status", "yarn --cwd a exec git status", "npx -c 'cd a && git status'"):
+        for cmd in ("corepack pnpm -C a exec git status", "pnpm -C a exec git status", "pnpm --dir=a exec git status", "yarn --cwd a exec git status", "npx -c 'cd a && git status'"):
             self.assertIn((["git", "status"], Path("/r/a")), commands(cmd, "/r"), cmd)
 
 
@@ -46,6 +59,7 @@ class EveryGuard(HookCase):
 
     def test_git_guard(self):
         self.denied("git-guard.py", "git push --force", (*LINES[:4], *self.some))
+        self.denied("git-guard.py", "git -c a=b push -f", ("script -q /dev/null %s",))
         self.denied("git-guard.py", "git commit --no-verify -m x", self.some)
         self.denied("git-guard.py", "git push", self.some, UML_PLAIN="/x")
         self.denied("git-guard.py", "gh pr merge 1", self.some, UML_PLAIN="/x")
@@ -62,7 +76,7 @@ class EveryGuard(HookCase):
         self.denied("subagent-model-guard.py", "claude -p hi", self.some)
         self.denied("subagent-model-guard.py", "npx @openai/codex@latest exec hi", ("%s", "agent-term terminal create --command '%s'"))
         self.denied("subagent-model-guard.py", "npx -y @anthropic-ai/claude-code -p hi", ("%s",))
-        for cmd in ("npx @openai/codex --version", "npx -c 'claude mcp list'", "npx jest -c claude", "npm install claude", "command -v claude"):
+        for cmd in ("npx @openai/codex --version", "npx -c 'claude mcp list'", "npx jest -c claude", "npm test -c claude", "npm install claude", "command -v claude"):
             self.assertIsNone(self.bash(cmd), cmd)
 
 

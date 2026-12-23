@@ -133,11 +133,12 @@ def commands(cmd: str, cwd: str | Path = ".") -> list[tuple[list[str], Path]]:
     return [c for c in linked(cmd, cwd) if c[0] != [CUT]]
 
 
-def _run(words: list[str], here: Path, depth: int) -> list[tuple[list[str], Path]]:
-    """One simple command and everything it starts itself."""
+def _run(words: list[str], here: Path, depth: int, seen: set) -> list[tuple[list[str], Path]]:
+    """One simple command and everything it starts itself. seen: npx --a npx --b … reads the same words many ways, each reading is opened once."""
     argv, out = _unwrap(words), []
-    if not argv or depth > MAX_DEPTH:
+    if not argv or depth > MAX_DEPTH or (key := (tuple(argv), here, depth)) in seen:
         return out
+    seen.add(key)
     name = os.path.basename(argv[0])
     if name in SHELLS:
         flag = next((i for i, a in enumerate(argv[1:], 1) if re.fullmatch(r"-[a-z]*c", a)), None)
@@ -157,7 +158,7 @@ def _run(words: list[str], here: Path, depth: int) -> list[tuple[list[str], Path
     started, lines = inside(argv)
     where = folder_of(argv, here)
     for inner in started:
-        out += _run(inner, where, depth + 1)
+        out += _run(inner, where, depth + 1, seen)
     for line in lines:
         out += linked(line, where, depth + 1)
     if (started or lines) and manager_of(argv[0]) not in (*MANAGERS, *RUNNERS):
@@ -186,7 +187,7 @@ def linked(cmd: str, cwd: str | Path = ".", depth: int = 0) -> list[tuple[list[s
             elif not to.startswith("~"):  # ~nosuch: cd fails, the folder stays
                 here, before = here / to, here
         else:
-            out += _run(argv, here, depth)
+            out += _run(argv, here, depth, set())
     return out
 
 

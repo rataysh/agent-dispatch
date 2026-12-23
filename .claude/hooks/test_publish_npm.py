@@ -67,18 +67,20 @@ class UndescribedTests(test_publish_guard.Asked):
         self.free((
             "npx jest -c vercel", "npx jest vercel", "npx jest -c vercel --prod", "npx vitest run vercel", "npx eslint vercel", "npm exec -- jest -c vercel", "pnpm exec jest vercel", "yarn jest vercel",
             "npx -c 'jest -c vercel'", "npx create-x vercel", "npx jest netlify firebase wrangler", "npx jest -c shipctl", "npx -y prettier --check vercel", "yarn dev vercel", "node tools/check.js docs/vercel",
-            "find . -name vercel -exec cat {} +", "npx jest -- vercel"))
+            "find . -name vercel -exec cat {} +", "npx jest -- vercel",
+            "npm test -c vercel", "npm run test -c vercel", "npm run lint -c vercel", "npm install -c vercel", "npm test -- -c 'vercel config'", "npm run build -- -c 'vercel config'",  # the audit of 0.4.6
+            "npx jest -c 'vercel config'", "npx jest -- -c 'vercel config'", "script -q /dev/null jest -c vercel", "NPM test -- vercel --prod"))
         self.assertIsNone(self.ask("npx eslint tools/deploy.mjs"), "a described script is only read here")
         self.closed((
             "npx vercel", "npx -y vercel", "npx vercel@latest --prod", "npx --foo vercel", "npm exec vercel", "npm exec -- vercel --prod", "npm x vercel", "pnpm exec vercel", "pnpm dlx vercel", "pnpm vercel", "yarn vercel",
             "yarn run vercel", "yarn dlx vercel", "yarn workspace web vercel --prod", "bunx vercel", "bun x vercel", "npm run vercel", "npm run --foo vercel", "npx -p vercel vercel", "npx -c 'npx vercel'", "corepack pnpm dlx vercel",
             "npx cross-env CI=1 vercel", "npx dotenv -e .env vercel", "npx dotenv -- vercel", "npx unknown vercel --prod", "npx unknown -- vercel", "pnpm exec -c vercel", "npm --prefix web run vercel", "npx nodemon --exec vercel",
             "npx tsx node_modules/.bin/vercel", "find . -exec npx vercel ;", "xargs -0 vercel", "xargs -I {} npm publish {}",
-            "node node_modules/vercel/dist/vercel.js", "node -r dotenv/config node_modules/.bin/vercel", "script -qc 'npx vercel' /dev/null", "git rebase -x 'npm publish' main"))
+            "node node_modules/vercel/dist/vercel.js", "node -r dotenv/config node_modules/.bin/vercel", "script -qc 'npx vercel' /dev/null", "script -q /dev/null vercel -c x", "NPM run vercel", "npx -yc vercel", "git rebase -x 'npm publish' main"))
 
     def test_when_it_is_not_clear_what_runs_it_is_closed(self):
         self.closed(("npm --fetch-retries 3 publish", "npm --fetch-retries 3 run deploy", "npm --otp 1 deprecate lib old", "npm --foo test publish", "npm run --foo test deploy", "npm --silent false publish",
-                     "npm --prefix --json publish test", "pnpm --reporter silent publish", "yarn workspaces foreach -A npm publish", "npx --foo wrangler deploy --dry-run", "npm --foo 3 publ"),
+                     "npm --prefix --json publish test", "pnpm --reporter silent publish", "yarn workspaces foreach -A npm publish", "npx --foo wrangler deploy --dry-run", "npm --foo 3 publ", "script -q /dev/null npm -c x publish"),
                     "cannot tell what")
 
     def test_ordinary_work_reading_and_a_real_dry_run_pass(self):

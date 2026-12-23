@@ -167,7 +167,9 @@ def channel(argv: list[str], cwd: Path, book) -> str | None:
     """Which way out this command is: a place, "!tool" or None."""
     argv = unwrapped(hooklib.no_redirects(argv) or argv)
     name = os.path.basename(argv[0])
-    name = manager_of(name) if manager_of(name) in (*MANAGERS, *RUNNERS) else name
+    if manager_of(name) in (*MANAGERS, *RUNNERS):  # NPM, npm@10, yarnpkg
+        name = manager_of(name)
+        argv = [name, *argv[1:]]
     if name in READERS or name in OPENED:  # what find, script… start comes here as a command of its own
         return None
     words = [a for a in argv[1:] if not a.startswith("-")]

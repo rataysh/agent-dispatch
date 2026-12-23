@@ -79,22 +79,6 @@ def unwrapped(argv: list[str]) -> list[str]:
     return argv
 
 
-def call_lines(words: list[str], name: str) -> tuple[list[str], list[str]]:
-    """(the shell lines given to exec itself: -c '…', --call='…'; the other words). After the tool the same letter is the tool's own option; npm takes its options anywhere."""
-    lines, others, i = [], [], 0
-    while i < len(words):
-        flag, eq, value = words[i].partition("=")
-        if words[i] == "--" or name != "npm" and not words[i].startswith("-") and not (i and words[i - 1] in options_of(name)[0]):
-            break
-        if flag == "-c" or len(flag) > 4 and "--call".startswith(flag):  # npm takes a shortened option: --cal
-            lines.append(value if eq else "".join(words[i + 1:i + 2]))
-            i += 1 if eq else 2
-        else:
-            others.append(words[i])
-            i += 1
-    return lines, others + words[i:]
-
-
 def steps(word: str, valued, plain) -> tuple[int, ...]:
     """How many words this option takes, itself included; both answers when it is not known."""
     if word in valued:
@@ -111,36 +95,61 @@ def steps(word: str, valued, plain) -> tuple[int, ...]:
     return (1, 2)
 
 
-def starts(words: list[str], valued=(), plain=()) -> list[int]:
-    """Where the first word that is neither an option nor its value may stand."""
+def reached(words: list[str], valued=(), plain=()) -> tuple[set[int], list[int]]:
+    """(where an option may stand, where the first word that is neither an option nor its value may stand)."""
     found, seen, todo = set(), set(), [0]
     while todo:
         i = todo.pop()
         if i in seen or i >= len(words):
             continue
-        seen.add(i)
         if words[i] == "--":
             found |= {i + 1} if i + 1 < len(words) else set()
         elif words[i].startswith("-"):
+            seen.add(i)
             todo += [i + n for n in steps(words[i], valued, plain)]
         else:
             found.add(i)
-    return sorted(found)
+    return seen, sorted(found)
+
+
+def starts(words: list[str], valued=(), plain=()) -> list[int]:
+    return reached(words, valued, plain)[1]
+
+
+def call_lines(words: list[str], name: str) -> tuple[list[str], list[str]]:
+    """(the shell lines given to exec itself: -c '…', -yc '…', --call='…'; the other words). After the tool the same letter is the tool's own option;
+    npm takes its options anywhere before `--`."""
+    lines, others, i = [], [], 0
+    own = range(len(words)) if name == "npm" else reached(words, *options_of(name))[0]
+    while i < len(words) and words[i] != "--":
+        flag, eq, value = words[i].partition("=")
+        if i in own and (re.fullmatch(r"-[a-zA-Z]*c", flag) or len(flag) > 4 and "--call".startswith(flag)):  # npm takes a shortened option: --cal
+            lines.append(value if eq else "".join(words[i + 1:i + 2]))
+            i += 1 if eq else 2
+        else:
+            others.append(words[i])
+            i += 1
+    return lines, others + words[i:]
 
 
 def of_manager(argv: list[str]) -> tuple[list[list[str]], list[str]]:
-    """(commands, shell lines of one word: -c vercel). Commands that npx, npm exec, yarn <tool>… start by words. A script of npm is not a command: only package.json knows what it is."""
+    """(commands, shell lines) that npx, npm exec, yarn <tool>… start. A script of npm is not a command: only package.json knows what it is."""
     name, own = manager_of(argv[0]), argv[1:]
     options, out, lines = options_of(name), [], []
 
+    def start(tool: str, rest: list[str]) -> None:
+        out.append([tool, *rest])
+        if tool not in (*CHECKERS, *OPENED) and manager_of(tool) not in (*MANAGERS, *RUNNERS):  # a tool nobody knows may start its -c '…' too; one word is its mode
+            lines.extend(line for line in call_lines([a for a in rest if a != "--"], "npm")[0] if " " in line)
+
     def tools(words: list[str]) -> None:
         said, words = call_lines(words, name)
-        lines.extend(line for line in said if " " not in line)
+        lines.extend(said)
         for i in starts(words, *options):
             tool, rest = tool_name(words[i]), words[i + 1:]
             if "--" in rest and tool not in CHECKERS:  # npx some-launcher -- command
                 out.append(rest[rest.index("--") + 1:])
-            out.append([tool, *(rest[1:] if rest[:1] == ["--"] else rest)])  # npm exec tool -- its words
+            start(tool, rest[1:] if rest[:1] == ["--"] else rest)  # npm exec tool -- its words
 
     if name in RUNNERS:
         tools(own)
@@ -148,6 +157,8 @@ def of_manager(argv: list[str]) -> tuple[list[list[str]], list[str]]:
     for i in starts(own, *options):
         first, rest = own[i], own[i + 1:]
         if first in EXEC:
+            if name == "npm":  # npm --call=vercel exec
+                lines.extend(call_lines(own, name)[0])
             tools(rest)
         elif name == "yarn" and first in ("workspace", "workspaces"):  # yarn workspace lib …, yarn workspaces foreach -A …
             for at in starts(rest, *options):
@@ -157,13 +168,13 @@ def of_manager(argv: list[str]) -> tuple[list[list[str]], list[str]]:
         elif name != "npm":
             for script in ([rest[at:] for at in starts(rest, *options)] if first in RUN else [own[i:]]):
                 if head(script[0]) not in WORK and (first in RUN or script[0] not in SAFE):
-                    out.append([tool_name(script[0]), *script[1:]])
-    return out, lines
+                    start(tool_name(script[0]), script[1:])
+    return out, list(dict.fromkeys(lines))
 
 
-def of_git(argv: list[str]) -> list[str]:
-    """Commands that git itself would run: every rebase --exec, submodule foreach, bisect run."""
-    lines = []
+def of_git(argv: list[str]) -> tuple[list[list[str]], list[str]]:
+    """(commands, shell lines) that git itself would run: every rebase --exec, submodule foreach, bisect run."""
+    started, lines = [], []
     for at in starts(argv[1:], *GIT):
         sub, args = argv[at + 1], argv[at + 2:]
         if sub == "rebase":
@@ -171,12 +182,31 @@ def of_git(argv: list[str]) -> list[str]:
             lines += [own or " ".join(args[i + 1:i + 2]) for i, own in found]
         lead = {"submodule": "foreach", "bisect": "run"}.get(sub)
         if lead in args:
-            lines.append(" ".join(a for a in args[args.index(lead) + 1:] if a != "--recursive"))
-    return lines
+            words = [a for a in args[args.index(lead) + 1:] if a != "--recursive"]
+            started.append(words)  # sh -c 'two words': joined, the quotes would be lost
+            if sub == "submodule" or len(words) == 1:
+                lines.append(" ".join(words))
+    return started, lines
+
+
+def of_script(own: list[str]) -> tuple[list[list[str]], list[str]]:
+    """Linux: script -qc 'line' file, script file -c 'line'; macOS: script -q file command, and -c there belongs to the command."""
+    valued, plain = SYSTEM["script"]
+    begins = starts(own, valued | {"-c", "--command"}, plain)
+    started, options = [], [own[:i] for i in begins] or [own]
+    for i in begins:
+        if own[i + 1:i + 2] and own[i + 1].startswith("-"):
+            options.append(own[i + 1:])
+        else:
+            started.append(own[i + 1:])
+    lines = [line for words in options for i, a in enumerate(words)
+             for line in ([a.partition("=")[2]] if a.startswith("--command=") else words[i + 1:i + 2] if re.fullmatch(r"-[a-zA-Z]*c|--command", a) else [])]
+    return started, list(dict.fromkeys(lines))
 
 
 def folder_of(argv: list[str], cwd: Path) -> Path:
     """pnpm -C lib exec …, git -C lib rebase -x …: where the command inside runs."""
+    argv = unwrapped(argv)
     name = os.path.basename(argv[0])
     flags = ("-C",) if name == "git" else FOLDER.get(manager_of(name), ())
     for i, a in enumerate(argv[1:-1], 1):
@@ -195,21 +225,14 @@ def inside(argv: list[str]) -> tuple[list[list[str]], list[str]]:
     argv = unwrapped(argv)
     name, own = tool_name(argv[0]), argv[1:]
     if manager_of(name) in (*RUNNERS, *MANAGERS):
-        started, single = of_manager(argv)
-        # npm: its options are taken from anywhere, so nothing is missed in npx npm exec -c '…'; a single word may be the tool's own: jest -c vercel
-        lines = [line for line in call_lines([a for a in own if a != "--"], "npm")[0] if " " in line]
-        if manager_of(name) == "npm":  # npm --call=vercel exec
-            single = [line for line in call_lines(own, "npm")[0] if " " not in line]
-        return started, lines + single
+        return of_manager(argv)
     if name == "git":
-        return [], of_git(argv)
+        return of_git(argv)
     if name == "find":
         runs = [own[i + 1:] for i, a in enumerate(own) if a in ("-exec", "-execdir", "-ok", "-okdir")]
         return [r[:next((i for i, a in enumerate(r) if a in (";", "+")), len(r))] for r in runs], []
-    if name == "script":  # Linux: script -qc 'line' file; macOS: script -q file command
-        lines = [own[i + 1] for i, a in enumerate(own[:-1]) if re.fullmatch(r"-[a-zA-Z]*c|--command", a)]
-        lines += [a.partition("=")[2] for a in own if a.startswith("--command=")]
-        return [] if lines else [own[i + 1:] for i in starts(own, *SYSTEM[name])], lines
+    if name == "script":
+        return of_script(own)
     if name == "parallel":  # parallel command ::: values; without a command the values are commands
         at = next((i for i, a in enumerate(own) if a.startswith(":::")), len(own))
         begins = starts(own[:at], *SYSTEM[name])
