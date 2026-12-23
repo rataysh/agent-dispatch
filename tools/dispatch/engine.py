@@ -29,6 +29,7 @@ import git_names  # noqa: E402
 import personal  # noqa: E402
 import switch  # noqa: E402
 import workshop  # noqa: E402
+from personal import version_of  # noqa: E402
 
 MARK = "engine.json"  # in the root of the engine and of every copy of it: {"home", "version", "build", "personal"}
 STATE = f"~/.local/state/{workshop.BASE}-plugin"
@@ -228,13 +229,6 @@ def words(engine: Path, program: str, source: Path) -> str:
             + ("Start agents with `--agent codex` unless the person asks for another program.\n" if program == "codex" else ""))
 
 
-def version_of(source: Path) -> str:
-    try:
-        return json.loads((source.parent / ".claude-plugin/plugin.json").read_text(encoding="utf-8")).get("version", "")
-    except (OSError, ValueError):
-        return ""
-
-
 def claim(data: dict, program: str) -> str | None:
     if os.environ.get("UML_ROLE") or not data.get("session_id"):
         return None
@@ -252,11 +246,13 @@ def claim(data: dict, program: str) -> str | None:
 
 def appoint(state: Path, session: str, cwd: str | None, program: str) -> str:
     import dispatch_core as core
+    import page_server
     engine, source = state / "core", workshop.HUB
     core.Paths(state=state, hub=engine).ensure()
     first = not info(engine)
     sync(engine, source, version_of(source))
     core.write_dispatcher(core.Paths(state=state, hub=engine), session, cwd)
+    page_server.keep(state)
     return words(engine, program, source) + (skipped(engine) if first else "")
 
 
@@ -282,11 +278,13 @@ def main(argv: list[str]) -> int:
         data = {}
     try:
         if argv[:1] == ["refresh"]:
+            import page_server
             personal.settle(data.get("cwd"))
             engine, source = state_dir() / "core", workshop.HUB
             have = info(engine) or {}
             if (have.get("version"), have.get("build")) != (version_of(source), personal.build_of(source)):
                 sync(engine, source, version_of(source))
+            page_server.keep(engine.parent)
             return 0
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
     except Exception as e:  # noqa: BLE001 — a hook never gets in the way of the person's prompt, but says what is wrong

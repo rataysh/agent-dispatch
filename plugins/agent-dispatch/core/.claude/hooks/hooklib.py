@@ -53,7 +53,7 @@ def deny(hook: str, reason: str) -> None:
 
 
 PROTECTED = ("runs", "settings", "locks", "asks.json", "requests.json", "dispatcher.json", "validation",
-             "core", "snapshots", "off", "terms", "sent", "watcher.json", "watch-seen.json")  # written only by dispatch
+             "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json")  # written only by dispatch
 NOT_YOURS = ("do not write it: {} in the state folder is written only by dispatch itself (validation — by a verification subagent); "
              "an agent must not give itself consents, runs or a check")
 

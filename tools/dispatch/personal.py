@@ -116,6 +116,13 @@ def build_of(source: Path) -> str:
     return total.hexdigest()[:16]
 
 
+def version_of(source: Path) -> str:
+    try:
+        return json.loads((source.parent / ".claude-plugin/plugin.json").read_text(encoding="utf-8")).get("version", "")
+    except (OSError, ValueError):
+        return ""
+
+
 def settings(home: Path) -> dict:
     """hub.json of the person without `state`: the engine's folder has already decided it."""
     path = home / workshop.FILE

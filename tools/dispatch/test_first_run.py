@@ -18,7 +18,7 @@ class TestFirstRun(installed.Installed):
         super().setUp()
         self.person = self.root / "person"
         self.person.mkdir()
-        os.environ.update(HOME=str(self.person), UML_STATE=str(self.person / "state"))
+        os.environ.update(UML_PAGE="0", HOME=str(self.person), UML_STATE=str(self.person / "state"))
         del os.environ["AGENT_DISPATCH_HOME"]
         self.usual = self.person / workshop.BASE
 

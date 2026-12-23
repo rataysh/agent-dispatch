@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="format-detection" content="telephone=no">
+<title>…</title>
+<link rel="icon" href="data:,">
+<style nonce="{{nonce}}">
+:root { --bg: #eef0f3; --card: #fff; --ink: #14171c; --soft: #59616e; --line: #d8dce2; --act: #0a5c8a; --on-act: #fff; --ok: #1c7a45; --bad: #b3261e; --box: #f4f6f8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #101318; --card: #1b2027; --ink: #eceff3; --soft: #a3acb8; --line: #323943; --act: #7cc4ee; --on-act: #06202f; --ok: #6fcf97; --bad: #ff9a90; --box: #12161b; }
+}
+* { box-sizing: border-box; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 18px/1.45 system-ui, -apple-system, Roboto, sans-serif; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere;
+  padding: 16px max(16px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+main, header { max-width: 640px; margin: 0 auto; }
+h1 { font-size: 18px; font-weight: 600; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
+#state { color: var(--soft); font-size: 15px; font-variant-numeric: tabular-nums; }
+#lost { position: sticky; top: 0; z-index: 1; max-width: 640px; margin: 12px auto 0; padding: 12px 16px; border-radius: 12px; background: var(--bad); color: var(--bg); font-weight: 600; }
+#lost[hidden] { display: none; }
+.old main { opacity: .6; }
+h2 { font-size: 24px; line-height: 1.2; margin: 32px 0 12px; }
+h2 span { color: var(--soft); font-weight: 400; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+.from { color: var(--soft); font-size: 15px; }
+h3 { font-size: 20px; line-height: 1.3; margin: 2px 0 0; }
+.card p { margin-top: 8px; }
+.card a { display: inline-block; padding: 10px 0; color: var(--act); font-weight: 600; text-underline-offset: 3px; }
+.what { color: var(--soft); font-size: 15px; margin-top: 12px; }
+.copy { width: 100%; margin-top: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--box); white-space: pre-wrap; -webkit-user-select: all; user-select: all; }
+button { width: 100%; min-height: 52px; margin-top: 10px; border: 0; border-radius: 12px; background: var(--act); color: var(--on-act); font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+button:active { opacity: .8; }
+button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+.said { min-height: 0; font-size: 15px; color: var(--ok); font-weight: 600; }
+.said.bad { color: var(--bad); }
+.list { padding: 0 16px; }
+.list > * { padding: 14px 0; border-top: 1px solid var(--line); }
+.list > :first-child { border-top: 0; }
+.list h3 { font-size: 18px; font-weight: 600; }
+.stopped { color: var(--bad); }
+ol.list { list-style: none; counter-reset: n; }
+ol.list li { counter-increment: n; display: flex; gap: 12px; }
+ol.list li::before { content: counter(n); color: var(--soft); font-variant-numeric: tabular-nums; }
+.empty { color: var(--soft); }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><div id="state" role="status">…</div></header>
+<div id="lost" role="alert" hidden></div>
+<main id="main"></main>
+<script nonce="{{nonce}}">
+"use strict";
+const EVERY = 10000, WAIT = 8000, OLD = 30000;
+const $ = id => document.getElementById(id);
+let shown = "", last = null, labels = null, asking = false;
+
+// Texts only ever become text: nothing on this page is made from HTML of the data.
+function el(tag, name, ...inside) {
+  const node = document.createElement(tag);
+  if (name) node.className = name;
+  node.append(...inside.filter(Boolean));
+  return node;
+}
+const time = (ms, day) => new Date(ms).toLocaleString(labels.lang, day ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+function select(node) {
+  const range = document.createRange(), chosen = getSelection();
+  range.selectNodeContents(node);
+  chosen.removeAllRanges();
+  chosen.addRange(range);
+}
+
+// Over plain http in the home network the browser has no navigator.clipboard: then the old way, through a field on the page.
+function oldCopy(text) {
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;  // no keyboard on the phone
+  field.style.cssText = "position:fixed;top:0;left:0;width:2em;height:2em;opacity:0;font-size:16px";
+  document.body.append(field);
+  field.focus({ preventScroll: true });
+  field.setSelectionRange(0, text.length);
+  let done = false;
+  try { done = document.execCommand("copy"); } catch { done = false; }
+  field.remove();
+  return done;
+}
+async function copy(text, box, said) {
+  let done = false;
+  if (window.isSecureContext && navigator.clipboard) {
+    try { await navigator.clipboard.writeText(text); done = true; } catch { done = false; }
+  }
+  done = done || oldCopy(text);
+  if (!done) select(box);
+  said.className = done ? "said" : "said bad";
+  said.textContent = done ? labels.copied : labels.not_copied;
+}
+
+function waiting(it) {
+  const box = el("div", "copy", it.copy), said = el("p", "said"), button = el("button", "", labels.copy);
+  said.setAttribute("role", "status");
+  button.type = "button";
+  button.onclick = () => copy(it.copy, box, said);
+  let link = null;
+  if (/^https?:\/\//.test(it.link)) {
+    link = el("a", "", labels.look);
+    link.href = it.link;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  return el("article", "card", el("div", "from", [it.n, it.project].filter(Boolean).join(" · ")), el("h3", "", it.title), it.about && el("p", "", it.about), link,
+    it.advice && el("p", "", el("strong", "", labels.advice + ": "), it.advice), el("div", "what", it.whole ? labels.will_copy : labels.will_copy_start), box, button, said);
+}
+function working(it) {
+  const how = el("span", it.how === "stopped" ? "stopped" : "", labels[it.how]);
+  const today = it.since && new Date(it.since * 1000).toDateString() === new Date().toDateString();
+  const since = it.since ? `${labels.since} ${today ? new Date(it.since * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" }) : time(it.since * 1000, true)}` : "";
+  return el("div", "", el("h3", "", it.title), it.about && el("p", "", it.about), el("div", "from", it.project + " · ", how, since && " · " + since));
+}
+function section(name, items, make, wrap) {
+  const head = el("h2", "", labels[name]);
+  if (items.length && name !== "next") head.append(" ", el("span", "", String(items.length)));
+  const rows = items.map(make);
+  return el("section", "", head, ...(items.length ? wrap ? [el(wrap, "card list", ...rows)] : rows : [el("p", "empty", labels[name + "_empty"])]));
+}
+
+function draw(data) {
+  labels = data.labels;
+  const { at, ...rest } = data, now = JSON.stringify(rest);
+  if (now === shown) return;  // nothing new: a selected text and "copied" stay
+  shown = now;
+  document.documentElement.lang = labels.lang;
+  document.title = (data.waiting.length ? `(${data.waiting.length}) ` : "") + labels.title;
+  $("title").textContent = labels.title;
+  $("main").replaceChildren(section("waiting", data.waiting, waiting), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", text)), "ol"));
+}
+function state(lost) {
+  document.body.classList.toggle("old", lost);
+  $("lost").hidden = !lost;
+  if (lost) $("lost").textContent = last ? `${labels.lost} ${time(last)}` : "No connection to the computer.";
+  if (last) $("state").textContent = `${labels.updated} ${time(last)}`;
+}
+async function ask() {
+  if (asking) return;
+  asking = true;
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), WAIT);
+  try {
+    const got = await fetch("data", { cache: "no-store", signal: stop.signal });
+    if (!got.ok) throw new Error(got.status);
+    const data = await got.json();
+    draw(data);
+    last = data.at * 1000;
+    state(false);
+  } catch {
+    if (!last || Date.now() - last > OLD) state(true);
+  } finally {
+    clearTimeout(timer);
+    asking = false;
+  }
+}
+// The phone stops the timers of a tab that is not looked at: on return ask at once, and do not pass the old for the new.
+function back() {
+  if (document.hidden) return;
+  if (last && Date.now() - last > OLD) $("state").textContent = labels.connecting;
+  ask();
+}
+document.addEventListener("visibilitychange", back);
+addEventListener("pageshow", back);
+addEventListener("online", back);
+setInterval(() => document.hidden || ask(), EVERY);
+ask();
+</script>
+</body>
+</html>

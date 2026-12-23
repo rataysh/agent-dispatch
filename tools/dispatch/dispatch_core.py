@@ -22,6 +22,7 @@ ALERT_STATES = ("done", "waiting", "blocked")
 ASK_HOLD_SEC = {"active": 120, None: 600}  # how long a question waits for the end of the turn: the lead goes on / the turn is ending
 RUN_LOCK_WAIT = 330.0  # longer than the longest push in merge
 UNSEEN_SEC = 180  # the terminal is there, but no agent is seen in it: account login, a window at start, the program closed
+WINDOW_SEC = 150  # a window Claude Code closes itself after two minutes: only then is the agent known to be left standing
 SILENT_MIN = 12  # minutes of silence of a working agent before an event; UML_SILENT_MIN overrides
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -185,7 +186,7 @@ def file_lock(path: Path, wait: float | None = None):
 
 
 DECIDES = ("outside", "new_checks", "not_secret")  # each opens one gate and no other
-CONSENT = ("answer", "approve", "reject", "show-first", "request")
+CONSENT = ("answer", "approve", "reject", "show-first", "request", "page", "note", "next")
 
 
 def require_dispatcher(cmd: str, args: dict, paths: Paths | None = None) -> None:
@@ -226,6 +227,20 @@ def project_dir(root: Path, project: str) -> Path:
 def read_status(paths: Paths, run_id: str) -> dict:
     p = paths.status / f"{run_id}.md"
     return parse_status(p.read_text()) if p.is_file() else {}
+
+
+def said_state(st: dict) -> str:
+    return ((st.get("state") or "").split() or [""])[0].lower()
+
+
+def rests(paths: Paths, run_id: str, st: dict) -> bool:
+    """By its own status the agent has nothing to do now: finished, waits for the owner or for its own timer. A message sent after that status is new work."""
+    if said_state(st) not in ("done", "idle") and is_none(st.get("needs_owner")):
+        return False
+    try:
+        return read_json(paths.sent / f"{run_id}.json", 0) <= (paths.status / f"{run_id}.md").stat().st_mtime
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- runs
@@ -740,7 +755,8 @@ def stale_wishes(paths: Paths) -> list[str]:
 
 
 def cmd_status(sh: Shell, paths: Paths, show_all: bool = False) -> list[str]:
-    return run_lines(sh, paths, show_all) + stale_wishes(paths)
+    import page_words
+    return run_lines(sh, paths, show_all) + stale_wishes(paths) + page_words.unwritten(paths)
 
 
 def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
@@ -958,11 +974,13 @@ def cmd_show_first(paths: Paths, run_id: str, words: str) -> None:
 
 def cmd_approve(paths: Paths, run_id: str, kind: str, words: str, to: str | None = None) -> list[str]:
     """Consent in the owner's words, without a question number ("publish demo-b to the site"). Returns the publishing targets."""
+    import live_page
     require_on(paths)
     if kind not in policy.KINDS:
         raise DispatchError(f"a consent is one of: {', '.join(policy.KINDS)}")
     places: list[str] = []
     run = load_run(paths, run_id)
+    words = live_page.without_heading(paths, words, run=run_id)[0]
     if not targets.current().readable(words, targets.names_in({}, run)):
         raise DispatchError(f"\"{words}\" — nothing is recorded: {policy.UNREAD}")
     if kind == "merge" and policy.words().no_first.match(words):
@@ -1014,6 +1032,7 @@ def cmd_reject(paths: Paths, run_id: str, words: str) -> list[int]:
 
 
 def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
+    import live_page
     require_on(paths)  # before anything is recorded: the number stays open
     paths.ensure()
     sync_asks(paths)
@@ -1025,6 +1044,7 @@ def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
         if it["status"] != "open":
             how = {"answered": "already answered", "withdrawn": "withdrawn by the lead"}.get(it["status"], it["status"])
             raise DispatchError(f"question {n} is closed: {how}")
+        text, title = live_page.without_heading(paths, text, n=n)
         refused = record_approval(paths, it, text)  # before sending: the lead calls merge right away
         delivered = True
         try:
@@ -1034,7 +1054,7 @@ def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
             if run and run_live(paths, run, None):
                 raise  # a live lead must get the answer; a finished one has nobody to take it
             delivered = False
-        it.update(status="answered", answer=text, delivered=delivered, closed=now_iso())
+        it.update(status="answered", answer=text, delivered=delivered, closed=now_iso(), **({"seen_as": title} if title else {}))
         write_json(paths.asks, data)
     missing, why = refused or ([], "")
     how = " or ".join(targets.how(it["run"]) if k == "publish" else f'`dispatch approve {it["run"]} {k} "<their words>"`'
@@ -1308,6 +1328,15 @@ def awaits_turn(paths: Paths, seen: dict, rid: str, agent: dict | None) -> tuple
     return True, False
 
 
+def closes_itself(sh: Shell, run: dict) -> bool:
+    try:
+        term = sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+    except DispatchError:
+        return False
+    text = " ".join(str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or [])
+    return bool(re.search(r"will\s+automatically\s+block\s+this\s+request", text, re.I))
+
+
 def screen_reason(sh: Shell, run: dict) -> str:
     """What the terminal waits for: the lines of the choice window above "1. …" on the screen. The agent's last message is no reason."""
     unknown = "waits for an answer in its terminal, the reason on the screen is not recognised — look at the terminal"
@@ -1342,8 +1371,18 @@ def ask_held(paths: Paths, run: dict | None, snap: dict | None, it: dict, now: f
     return now - opened < ASK_HOLD_SEC.get(state, ASK_HOLD_SEC[None])
 
 
-def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None = None, reason=None) -> list[str]:
-    """Events since the last time; seen changes in place (what is already reported). reason(run) — what the terminal waits for."""
+def window_closes(seen: dict, rid: str, agent: dict | None, now: float, closes_itself) -> bool:
+    """The permission window is one Claude Code refuses itself in two minutes: the agent usually goes on without anybody. Still there later — an event."""
+    since = float((agent or {}).get("updatedAt") or 0) / 1000 or seen.setdefault("windows", {}).setdefault(rid, now)
+    if now - since < WINDOW_SEC and closes_itself():
+        return True
+    seen.get("windows", {}).pop(rid, None)
+    return False
+
+
+def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None = None, reason=None, closes_itself=None) -> list[str]:
+    """Events since the last time; seen changes in place (what is already reported). reason(run) — what the terminal waits for;
+    closes_itself(run) — is it a window Claude Code will close without anybody."""
     events = []
     states = seen.setdefault("states", {})
     gone = seen.setdefault("gone", [])
@@ -1379,6 +1418,8 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
             if stale and st in ALERT_STATES:
                 continue
             prev = states.get(rid)
+            if st == "waiting" and st != prev and closes_itself and window_closes(seen, rid, agent, now, lambda r=r: closes_itself(r)):
+                continue
             states[rid] = st
             if st in ALERT_STATES and st != prev:
                 if st == "done":
@@ -1387,7 +1428,7 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
                 else:
                     msg = reason(r) if reason else "waits for an answer in its terminal"
                 events.append(f"{rid} ({r['project']}): agent {st}" + (f" — {msg}" if msg else ""))
-            quiet = silent_minutes(paths, r, agent, now) if st == "working" and agent else 0
+            quiet = silent_minutes(paths, r, agent, now) if st == "working" and agent and not rests(paths, rid, read_status(paths, rid)) else 0
             if quiet < silent_limit():
                 if rid in silent:
                     silent.remove(rid)  # alive again: the next silence is a new event
@@ -1519,9 +1560,10 @@ def take_watch_lock(paths: Paths, session: str | None, clock, sleep):
 
 def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 20,
               clock=time.monotonic, sleep=time.sleep, err=sys.stderr, session: str | None = None,
-              wall=time.time) -> int:
+              wall=time.time, tend=None) -> int:
     """The body of the Stop hook with asyncRewake: 0 — not the dispatcher, a watcher already stands or the dispatcher changed;
-    2 — an event or "I am alive". session — the chat's session_id from the hook's stdin (None — no comparison with dispatcher.json)."""
+    2 — an event or "I am alive". session — the chat's session_id from the hook's stdin (None — no comparison with dispatcher.json).
+    tend() is called every cycle: the live page is kept up by it."""
     paths.ensure()
     if session:
         d = read_dispatcher(paths)
@@ -1548,6 +1590,8 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
         while True:
             if replaced():
                 return 0
+            if tend:
+                tend()
             seen = read_json(paths.watch_seen, None) or {}
             try:
                 snap = snapshot(sh)
@@ -1561,7 +1605,7 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
                     return 2
             if snap is not None:
                 seen.pop("terminals_down", None)
-            events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r))
+            events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r), closes_itself=lambda r: closes_itself(sh, r))
             write_json(paths.watch_seen, seen)
             cleanup.sweep_if_due(sh, paths, snap, wall())
             if events:

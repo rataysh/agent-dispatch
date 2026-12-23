@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, connect, on, off. See README.md."""
+"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, page, note, next, connect, on, off. See README.md."""
 import argparse
 import os
 import sys
@@ -15,6 +15,8 @@ import cleanup  # noqa: E402
 import address  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
+import page_server  # noqa: E402
+import page_words  # noqa: E402
 import switch  # noqa: E402
 import undo  # noqa: E402
 import wishes  # noqa: E402
@@ -89,6 +91,22 @@ def main(argv=None) -> int:
     sub.add_parser("recover", help="compare the runs with the live terminals")
     s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
     s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
+    s = sub.add_parser("page", help="the live page: what waits for the person, what is being done, what is next; prints its link")
+    s.add_argument("--network", choices=("on", "off"), help="on — also for a phone in the same network; by default only this computer")
+    s.add_argument("--labels", metavar="FILE", nargs="?", const="", help="the page's own words in the person's language, a JSON file; without a file — the English ones to translate")
+    s.add_argument("--new-link", action="store_true", help="a new secret: the old link stops working")
+    s.add_argument("--port", type=int)
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--on", dest="power", action="store_const", const="on")
+    how.add_argument("--off", dest="power", action="store_const", const="off")
+    s = sub.add_parser("note", help="plain words on the page for a question (number), a run (name) or an item of your own (a short name)")
+    s.add_argument("key")
+    for flag, word in (("title", "what it is"), ("about", "one or two phrases"), ("link", "where to look"), ("advice", "what you recommend"), ("answer", "the ready answer the person copies")):
+        s.add_argument(f"--{flag}", help=word)
+    s.add_argument("--drop", action="store_true", help="take these words, or an item of your own, off the page")
+    s = sub.add_parser("next", help="the next steps on the page: 1-5 texts replace the list; nothing prints it")
+    s.add_argument("steps", nargs="*")
+    s.add_argument("--clear", action="store_true")
     s = sub.add_parser("undo", help="a project without git: what changed in the folder since the run began; the list ends with a code, --apply CODE brings back exactly that list")
     s.add_argument("run")
     s.add_argument("--apply", metavar="CODE", nargs="?", const="", help="the code the list ended with, after the person has agreed to the list")
@@ -166,9 +184,15 @@ def main(argv=None) -> int:
             session = core.read_hook_session() if a.hook_stdin else None
             if a.hook_stdin and not core.read_dispatcher(paths):
                 return 0  # no dispatcher: the chat in this folder is a plain one
-            return core.cmd_watch(sh, paths, a.timeout, a.interval, session=session)
+            return core.cmd_watch(sh, paths, a.timeout, a.interval, session=session, tend=lambda: page_server.ensure(paths))
         elif a.cmd == "recover":
             print("\n".join(core.cmd_recover(sh, paths)))
+        elif a.cmd == "page":
+            print("\n".join(page_words.command(paths, a.network, a.labels, a.new_link, a.port, a.power)))
+        elif a.cmd == "note":
+            print(page_words.note(paths, a.key, a.drop, title=a.title, about=a.about, link=a.link, advice=a.advice, answer=a.answer))
+        elif a.cmd == "next":
+            print(page_words.steps(paths, a.steps, a.clear))
         elif a.cmd == "undo":
             print("\n".join(undo.cmd_undo(sh, paths, a.run, a.apply)))
         elif a.cmd == "connect":

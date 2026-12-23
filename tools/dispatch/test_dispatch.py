@@ -62,6 +62,7 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         for key in [k for k in os.environ if k.startswith("UML_")]:
             del os.environ[key]
+        os.environ["UML_PAGE"] = "0"  # no server of the live page behind a test
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.hub = root / "hub"
@@ -730,7 +731,7 @@ class TestCli(unittest.TestCase):
         exe = Path(__file__).resolve().parent / "dispatch"
         with tempfile.TemporaryDirectory() as d:
             Path(d, "runs").mkdir()
-            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
+            env = {"UML_STATE": d, "UML_PAGE": "0", "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
             with open(Path(d) / "watch.lock", "a+") as f:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 p = subprocess.run([sys.executable, str(exe), "watch", "--timeout", "5", "--interval", "1"],
@@ -740,7 +741,7 @@ class TestCli(unittest.TestCase):
     def test_watch_hook_stdin(self):
         exe = Path(__file__).resolve().parent / "dispatch"
         with tempfile.TemporaryDirectory() as d:
-            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
+            env = {"UML_STATE": d, "UML_PAGE": "0", "PATH": "/usr/bin:/bin", "AGENT_TERM_BIN": "/nonexistent"}
             Path(d, "dispatcher.json").write_text('{"session_id": "B"}')
             p = subprocess.run([sys.executable, str(exe), "watch", "--hook-stdin", "--timeout", "5", "--interval", "1"],
                                input='{"session_id": "C", "hook_event_name": "Stop"}', capture_output=True,
@@ -768,7 +769,7 @@ class TestCli(unittest.TestCase):
     def test_help_and_error_code(self):
         exe = Path(__file__).resolve().parent / "dispatch"
         with tempfile.TemporaryDirectory() as d:
-            env = {"UML_STATE": d, "PATH": "/usr/bin:/bin"}
+            env = {"UML_STATE": d, "UML_PAGE": "0", "PATH": "/usr/bin:/bin"}
             p = subprocess.run([sys.executable, str(exe), "inbox"], capture_output=True, text=True, env=env)
             self.assertEqual((p.returncode, p.stdout.strip()), (0, "Nothing is waiting for you."))
             p = subprocess.run([sys.executable, str(exe), "answer", "5", "yes"], capture_output=True, text=True, env=env)

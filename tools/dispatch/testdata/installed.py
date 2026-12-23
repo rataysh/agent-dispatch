@@ -16,7 +16,7 @@ import foreign  # noqa: E402
 class Installed(foreign.World):
     def setUp(self):
         super().setUp()
-        os.environ.update(UML_STATE=str(self.root / "state"), AGENT_DISPATCH_HOME=str(self.root / "mine"))
+        os.environ.update(UML_PAGE="0", UML_STATE=str(self.root / "state"), AGENT_DISPATCH_HOME=str(self.root / "mine"))
         self.engine, self.mine = self.root / "state/core", self.root / "mine"
         self.source = self.version("0.1.0")
         self.paths = core.Paths(state=self.root / "state", hub=self.engine)

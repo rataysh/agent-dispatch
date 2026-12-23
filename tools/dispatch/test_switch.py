@@ -100,7 +100,8 @@ class TestSwitch(installed.Installed):
     def test_every_command_knows_whether_it_works_while_off(self):
         self.off.write_text("")
         words = {"start": ("--project", "game", "--title", "t", "--task-file", self.task), "send": ("x", "hello"), "answer": ("1", "go"), "approve": ("x", "merge", "go"),
-                 "merge": ("x",), "request": ("do it",), "connect": (self.toys,)}
+                 "merge": ("x",), "request": ("do it",), "connect": (self.toys,),
+                 "page": (), "note": ("1", "--title", "t"), "next": ("a step",)}
         for name, more in words.items():
             p = self.dispatch(name, *more)
             self.assertEqual((p.returncode, "switched off" in p.stderr), (1, True), (name, p.stderr))

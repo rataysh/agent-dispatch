@@ -110,6 +110,43 @@ class TestWatcher(td.Base):
         self.assertIn("the reason on the screen is not recognised", err)
         self.assertNotIn("Unrelated", err)
 
+    def test_silence_wakes_only_when_the_agent_has_something_to_do(self):
+        self.agent("working")
+        for status in ({"state": "done"}, {"state": "idle"}, {"state": "active", "needs_owner": "merge · yes/no · yes"}):
+            with self.subTest(status=status):
+                self.write_status(self.rid, **status)
+                core.write_json(self.paths.watch_seen, {"asks": [1]})
+                self.assertNotIn("silent", self.watch(timeout=3600)[1])
+        core.write_json(self.paths.sent / f"{self.rid}.json", time.time() + 1)  # a message after that status: now it has
+        self.assertIn("silent for", self.watch(timeout=3600)[1])
+
+    def test_silence_of_an_active_agent_still_wakes(self):
+        self.agent("working")
+        self.write_status(self.rid, state="active")
+        self.assertIn("silent for", self.watch(timeout=3600)[1])
+
+    def window(self, screen):
+        real = self.sh.term_result
+        self.sh.term_result = lambda args: {"terminal": {"tail": screen}} if args[:2] == ["terminal", "read"] else real(args)
+
+    def test_a_window_that_closes_itself_wakes_only_if_the_agent_stays_there(self):
+        self.window([*DIALOG, "", " Claude Code will automatically block", " this request in 2 minutes"])
+        self.agent("waiting")
+        code, err, _ = self.watch(timeout=600, at={125: lambda: self.agent("working")})
+        self.assertNotIn("agent waiting", err)
+        self.agent("waiting")
+        code, err, t = self.watch(timeout=600)
+        self.assertIn("agent waiting", err)
+        self.assertGreater(t, 120)
+        self.assertLess(t, 200)
+
+    def test_an_ordinary_window_wakes_at_once(self):
+        self.window(DIALOG)
+        self.agent("waiting")
+        code, err, t = self.watch(timeout=600)
+        self.assertIn("agent waiting", err)
+        self.assertLess(t, 30)
+
     def test_a_quiet_night_does_not_wake_the_chat(self):
         """The root settings set the hook's timeout; an event of the eighth hour gets through, "I am alive" does not."""
         cfg = json.loads((td.REPO / ".claude/settings.json").read_text())
