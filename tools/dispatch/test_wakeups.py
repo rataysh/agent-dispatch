@@ -178,6 +178,17 @@ class TestWatcher(td.Base):
         self.assertIn("agent done — Result", self.watch(timeout=600)[1])
         self.assertNotIn("agent done", self.watch(timeout=600)[1])
 
+    def test_an_end_in_the_same_millisecond_as_the_last_look_still_wakes(self):
+        """An agent's time is in whole milliseconds, ours is finer: the end came out a hair before the look, and the finished work was lost."""
+        self.wall0 = int(self.wall0) + 0.0009
+        self.agent("working")
+        self.watch(timeout=200)
+        with core.edit_run(self.paths, self.rid) as r:
+            r.update(state="merged", merged="abc1234")
+        self.agent("done", "Result")
+        self.sh.agents[0]["updatedAt"] = int(self.sh.agents[0]["updatedAt"])
+        self.assertIn("agent done — Result", self.watch(timeout=600)[1])
+
     def test_work_that_nobody_ever_saw_running_wakes_unless_it_is_old(self):
         self.write_status(self.rid, state="done", shipped="abc1234")
         self.agent("done", "Result")

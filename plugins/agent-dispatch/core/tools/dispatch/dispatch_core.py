@@ -1472,7 +1472,7 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
             if merged:
                 # merged and over while nobody watched: the dispatcher was busy in its chat and had no watcher
                 ended = max(stamp(r.get("merged_at")), float((agent or {}).get("updatedAt") or 0) / 1000)
-                unheard = st != "no terminal" and states.get(rid) != "done" and bool(polled) and ended >= polled
+                unheard = st != "no terminal" and states.get(rid) != "done" and bool(polled) and ended > polled - 0.002  # the agent's time is in whole milliseconds
                 if not (sent or rid in again or unheard or run_live(paths, r, snap, now)):
                     continue
                 if st in ("done", "no terminal"):

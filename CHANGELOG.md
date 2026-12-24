@@ -8,6 +8,7 @@ What changes for the person who uses the plugin. The newest is first.
 - With an old Python (3.9 of macOS) the dispatcher is not appointed, and the answer says what to install. Before, it was appointed and then every command failed.
 - An old git is named when a project is connected, not at the merge after all the work.
 - Commands to copy work when a folder's name has a space.
+- Work merged and finished in the very moment the watcher looked no longer slips by: the dispatcher is woken.
 - README: a first start step by step for a person without experience, and how to come back after a restart.
 
 ## 0.6.0
