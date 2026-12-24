@@ -19,7 +19,7 @@ import hooklib  # noqa: E402
 
 LIMIT = 1024
 DISPATCHER = ("This chat is the hub dispatcher (skill dispatch). The context was compacted or the session resumed: take the state "
-              "from `tools/dispatch/dispatch recover`, then `status` and `inbox`, not from memory. You do not edit projects, "
+              "from `tools/dispatch/dispatch recover`, then `status` and `inbox`, not from memory. You hand tasks over at once and do not study or edit projects, "
               "checked work is merged without asking, publishing needs the card PROJECT.md or the owner's \"go\".")
 NEXT = "next from the status"
 

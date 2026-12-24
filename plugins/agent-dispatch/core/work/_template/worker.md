@@ -13,7 +13,7 @@ You are a worker: one job, up to a proven result. You answer to whoever started 
 ## Rules
 
 - You read this brief, the project rules (the project folder's `CLAUDE.md`, if it is there) and what is named here. You don't explore the repository: a path is missing — search for it precisely, one search.
-- You ask no questions: decide unclear things yourself and write "assumption: …" in the report. You don't wait on timers longer than 2 minutes: work around or note it and move on.
+- Decide unclear things yourself and write "assumption: …" in the report. Cannot go on without an answer — finish the rest and put the question first in the report: whoever started you answers, not the owner. You don't wait on timers longer than 2 minutes: work around or note it and move on.
 - A code file ≤ 300 lines; longer — split by meaning.
 - A separate agent (`$UML_ROLE` = `worker`) rewrites `$UML_STATUS` entirely at the end of each turn; `next` is the point to continue from after context compaction. A subagent does not touch the lead's status.
 - Commits — to your branch; add the co-author line silently as the system prompt says. Don't merge into `main`, don't push, unless the brief says otherwise.

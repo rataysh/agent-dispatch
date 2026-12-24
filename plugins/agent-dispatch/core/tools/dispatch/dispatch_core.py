@@ -782,8 +782,9 @@ def stale_wishes(paths: Paths) -> list[str]:
 
 
 def cmd_status(sh: Shell, paths: Paths, show_all: bool = False) -> list[str]:
+    import page_artifact
     import page_words
-    return run_lines(sh, paths, show_all) + stale_wishes(paths) + page_words.unwritten(paths)
+    return run_lines(sh, paths, show_all) + stale_wishes(paths) + page_words.to_mend(paths) + page_artifact.status(sh, paths)
 
 
 def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
@@ -943,8 +944,10 @@ def ask_line(it: dict) -> str:
 
 
 def cmd_inbox(paths: Paths) -> list[str]:
+    import matters
     paths.ensure()
     sync_asks(paths)
+    busy = matters.in_work(paths)
     with file_lock(paths.state / "asks.lock"):
         data = load_asks(paths)
         items = [it for it in data["items"] if it["status"] == "open"]
@@ -952,9 +955,11 @@ def cmd_inbox(paths: Paths) -> list[str]:
             for it in items:
                 it["shown"] = True
             write_json(paths.asks, data)
+    doing = [f"In work already, not waiting: {it['n']} — {busy[str(it['n'])]}" for it in items if str(it["n"]) in busy]
+    items = [it for it in items if str(it["n"]) not in busy]
     if not items:
-        return ["Nothing is waiting for you."]
-    return [f"## Waiting for you ({len(items)})", *(ask_line(it) for it in items)]
+        return ["Nothing is waiting for you.", *doing]
+    return [f"## Waiting for you ({len(items)})", *(ask_line(it) for it in items), *doing]
 
 
 def answer_text(it: dict, text: str, refused: tuple[list[str], str] | None = None) -> str:
@@ -1424,7 +1429,7 @@ def window_closes(seen: dict, rid: str, agent: dict | None, now: float, closes_i
     return False
 
 
-SEEN = {"states": dict, "gone": list, "silent": list, "again": list, "sent": dict, "unseen": dict, "windows": dict, "asks": list, "said": dict, "polled": (int, float)}
+SEEN = {"states": dict, "gone": list, "silent": list, "again": list, "sent": dict, "unseen": dict, "windows": dict, "asks": list, "said": dict, "polled": (int, float), "pressed": list}
 
 
 def load_seen(paths: Paths) -> dict:
@@ -1522,7 +1527,9 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
             continue
         seen["asks"].append(it["n"])
         events.append("new question: " + ask_line(it))
-    return events
+    import page_artifact
+    import page_words
+    return events + page_words.pressed(paths, seen, now) + page_artifact.remind(paths, snap, seen, now)
 
 
 CLAIM_NOTE = "This chat is the dispatcher. The previous one releases the watcher within about a second."

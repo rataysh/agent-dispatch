@@ -215,6 +215,7 @@ def guide(source: Path) -> str:
 
 
 def words(engine: Path, program: str, source: Path) -> str:
+    import page_mode
     import plain
     import repos
     try:
@@ -226,6 +227,7 @@ def words(engine: Path, program: str, source: Path) -> str:
             f"{guide(source)}"
             f"The command `dispatch` (also written tools/dispatch/dispatch) is {engine}/tools/dispatch/dispatch — call it by this full path.\n"
             f"The person's folder: {data.get('home')} (rules.md, repos.json, projects/<name>/PROJECT.md, docs/backlog.md); you may edit it. Projects: {known}.\n"
+            + page_mode.greeting(engine.parent)
             + ("Start agents with `--agent codex` unless the person asks for another program.\n" if program == "codex" else ""))
 
 

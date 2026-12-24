@@ -142,6 +142,8 @@ def with_values(data: dict) -> dict:
     if not isinstance(cmd, str) or "$" not in cmd:
         return data
     for name, val in SET.findall(cmd):
+        if val[0] not in "'\"" and val.count("(") != val.count(")"):  # N=$(dispatch request …) is cut at the space: not a value
+            continue
         val = val.strip("'\"")
         cmd = re.sub(r"\$(?:\{%s\}|%s(?!\w))" % (name, name), lambda _: val, cmd)
     return {**data, "tool_input": {**data["tool_input"], "command": cmd}}

@@ -29,8 +29,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards secret-guard edit-guard",
-            "timeout": 10
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards secret-guard edit-guard own-work-guard",
+            "timeout": 15
           }
         ]
       },
@@ -39,8 +39,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards git-guard publish-guard git-behind-guard subagent-model-guard edit-guard",
-            "timeout": 110
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards git-guard publish-guard git-behind-guard subagent-model-guard edit-guard own-work-guard",
+            "timeout": 115
           }
         ]
       },
@@ -59,7 +59,27 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards subagent-model-guard",
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards subagent-model-guard own-work-guard",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Read|Grep|Glob|WebSearch|WebFetch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards own-work-guard",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" guards own-work-guard",
             "timeout": 5
           }
         ]

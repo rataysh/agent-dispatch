@@ -21,7 +21,8 @@ WORDS = ("yes", "soft_yes", "now", "no_first", "limited", "condition", "what_con
          "join", "either", "but", "filler", "doubt", "not", "plain", "known", "not_a_ban", "work", "owner_step", "recommendation", "done", "none")
 # Lists of expressions the code places itself: against the text before a place, after it, or a whole clause.
 SHAPES = ("adjective", "towards", "updates", "elsewhere", "refusal", "merge_of", "next", "do_after", "compound", "claim", "not_verified", "protection",
-          "effort_by_owner", "stale", "work_refused", "displeased", "maybe_displeased", "error", "no_errors", "lock_busy", "lead_start", "secret_name")
+          "effort_by_owner", "stale", "work_refused", "displeased", "maybe_displeased", "error", "no_errors", "lock_busy", "lead_start", "secret_name",
+          "idle", "idle_besides", "idle_branch")
 FIELDS = {"letters": str, "old": dict, **{k: list for k in WORDS + SHAPES}}
 QUOTED = re.compile(r"«[^»]*»|“[^”]*”|\"[^\"\n]*\"")
 VERSION = re.compile(r"(?<![\w.])v?\d+(?:\.\d+)*(?![\w.]*\w|\s*%)")

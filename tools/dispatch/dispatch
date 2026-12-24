@@ -16,10 +16,14 @@ import codex_wake  # noqa: E402
 import address  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
+import live_page  # noqa: E402
+import page_mode  # noqa: E402
 import page_server  # noqa: E402
+import page_settings  # noqa: E402
 import page_words  # noqa: E402
 import switch  # noqa: E402
 import undo  # noqa: E402
+import matters  # noqa: E402
 import wishes  # noqa: E402
 import dispatch_core as core  # noqa: E402
 
@@ -42,6 +46,7 @@ def main(argv=None) -> int:
     s.add_argument("--outside", metavar="WHY", help="a scope wider than the project's card — only the dispatcher")
     s.add_argument("--show-first", metavar="WORDS", help="the owner said \"show me first\": do not merge until their \"go\"")
     s.add_argument("--request", type=int, metavar="N", help="number of the owner's request this run does")
+    s.add_argument("--for", dest="matters", action="append", default=[], metavar="CARD", help="the question's number or the card this run does: it moves to \"In work\"; none — none of the open ones")
     s = sub.add_parser("request", help="the owner's requests without an outcome: words record, a number with an outcome closes, nothing lists")
     s.add_argument("text", nargs="*", help="the owner's words; with an outcome — the request number")
     how = s.add_mutually_exclusive_group()
@@ -92,8 +97,11 @@ def main(argv=None) -> int:
     sub.add_parser("recover", help="compare the runs with the live terminals")
     s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
     s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
-    s = sub.add_parser("page", help="the live page: what waits for the person, what is being done, what is next; prints its link")
-    s.add_argument("--network", choices=("on", "off"), help="on — also for a phone in the same network; by default only this computer")
+    s = sub.add_parser("page", help="the live page: what waits for the person, what is being done, what is next; prints its mode and link")
+    s.add_argument("--mode", choices=page_settings.MODES, help="; ".join(f"{m} — {w}" for m, w in page_mode.WHAT.items()) + ". By default local")
+    s.add_argument("--network", choices=("on", "off"), help="in the mode local: on — also for a phone in the same home network, over plain http")
+    s.add_argument("--also", metavar="/PATH=PORT", action="append", help="in the mode tailscale: another local page of the person's, declared by them, may stand beside the board at the same address; /path=off — not any more")
+    s.add_argument("--published", metavar="LINK", help="in the mode artifact: the file is on claude.ai at this link; off — that page is deleted")
     s.add_argument("--labels", metavar="FILE", nargs="?", const="", help="the page's own words in the person's language, a JSON file; without a file — the English ones to translate")
     s.add_argument("--new-link", action="store_true", help="a new secret: the old link stops working")
     s.add_argument("--port", type=int)
@@ -103,8 +111,12 @@ def main(argv=None) -> int:
     how.add_argument("--off", dest="power", action="store_const", const="off")
     s = sub.add_parser("note", help="plain words on the page for a question (number), a run (name) or an item of your own (a short name)")
     s.add_argument("key")
-    for flag, word in (("title", "what it is"), ("about", "one or two phrases"), ("link", "where to look"), ("advice", "what you recommend"), ("answer", "the ready answer the person copies")):
+    s.add_argument("--kind", choices=live_page.KINDS, help="decide — an answer is needed; do — a step of the person; rate — look and judge; read — a report, closed by a press")
+    for flag, word in (("title", "what it is"), ("why", "why it is here, for one who does not remember the talk"), ("about", "what to do; for a decision — what happens after a yes"), ("link", "where to look"), ("advice", "what you recommend"), ("answer", "the ready answer the person copies"),
+                       ("until", "a date or \"date time\" after which the card is out of date")):
         s.add_argument(f"--{flag}", help=word)
+    s.add_argument("--in-work", metavar="RUN", help="this run already does it: the card moves to \"In work\"")
+    s.add_argument("--separate", action="store_true", help="not the same thing as the card it was refused for")
     s.add_argument("--drop", action="store_true", help="take these words, or an item of your own, off the page")
     s = sub.add_parser("next", help="the next steps on the page: 1-5 texts replace the list; nothing prints it")
     s.add_argument("steps", nargs="*")
@@ -133,9 +145,12 @@ def main(argv=None) -> int:
         if a.cmd == "start":
             if a.request is not None:
                 wishes.require(wishes.load(paths), a.request)
+            found = matters.chosen(paths, a.project, a.matters)
             r = core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
                                a.outside, agent=a.agent, model=a.model, effort=a.effort, show_first=a.show_first)
             print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}")
+            for line in matters.take(paths, r["run_id"], found):
+                print(line)
             if a.request is not None:
                 print(wishes.close(paths, a.request, "started", r["run_id"]))
             for line in codex_wake.lines(paths):
@@ -194,9 +209,13 @@ def main(argv=None) -> int:
         elif a.cmd == "recover":
             print("\n".join(core.cmd_recover(sh, paths)))
         elif a.cmd == "page":
-            print(page_words.as_json(sh, paths) if a.json else "\n".join(page_words.command(paths, a.network, a.labels, a.new_link, a.port, a.power)))
+            print(page_words.as_json(sh, paths) if a.json else "\n".join(page_mode.command(paths, a.mode, a.network, a.labels, a.new_link, a.port, a.power, a.published, a.also, sh)))
+        elif a.cmd == "note" and a.in_work:
+            if a.drop or a.separate or any(getattr(a, k) is not None for k in ("kind", "title", "why", "about", "link", "advice", "answer", "until")):
+                raise core.DispatchError("--in-work: alone, the run has its own words")
+            print("\n".join(matters.move(paths, a.key, a.in_work)))
         elif a.cmd == "note":
-            print(page_words.note(paths, a.key, a.drop, title=a.title, about=a.about, link=a.link, advice=a.advice, answer=a.answer))
+            print(page_words.note(paths, a.key, a.drop, a.separate, kind=a.kind, until=a.until, title=a.title, why=a.why, about=a.about, link=a.link, advice=a.advice, answer=a.answer))
         elif a.cmd == "next":
             print(page_words.steps(paths, a.steps, a.clear))
         elif a.cmd == "undo":

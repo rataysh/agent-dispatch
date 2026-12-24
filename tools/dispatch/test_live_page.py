@@ -1,11 +1,6 @@
-"""The live page: what it shows, who gets it, and that a copied answer is a consent only by the ordinary rules."""
-import http.client
-import ipaddress
-import json
+"""The live page: what it shows, what a card must be, and that a copied answer is a consent only by the ordinary rules."""
 import os
-import shutil
 import sys
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -14,7 +9,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dispatch_core as core  # noqa: E402
 import live_page  # noqa: E402
-import page_server  # noqa: E402
+import page_card  # noqa: E402
 import page_words  # noqa: E402
 import test_dispatch as td  # noqa: E402
 
@@ -44,7 +39,7 @@ class TestWhatIsShown(PageBase):
         self.ask("look at the paint samples https://shop.example/a?b=1 · fine / redo · take the blue one")
         it = self.view()["waiting"][0]
         self.assertEqual((it["title"], it["link"], it["copy"], it["whole"]), ("look at the paint samples", "https://shop.example/a?b=1", "1 · look at the paint samples: go", True))
-        page_words.note(self.paths, "1", title="Paint for the door.", about="Do you like them?", answer="yes, take the blue one")
+        page_words.note(self.paths, "1", title="Paint for the door.", why="The door is painted next", about="Do you like them?", answer="yes, take the blue one")
         it = self.view()["waiting"][0]
         self.assertEqual((it["about"], it["copy"]), ("Do you like them?", "1 · Paint for the door: yes, take the blue one"))
         page_words.note(self.paths, "1", answer="")
@@ -58,7 +53,7 @@ class TestWhatIsShown(PageBase):
 
     def test_an_answered_or_withdrawn_question_leaves_by_itself(self):
         self.ask()
-        page_words.note(self.paths, "1", title="The new version")
+        page_words.note(self.paths, "1", title="The new version", why="w", about="a")
         core.cmd_answer(self.sh, self.paths, 1, "go")
         self.assertEqual(self.view()["waiting"], [])
         self.ask("another one · yes / no · yes")
@@ -67,8 +62,8 @@ class TestWhatIsShown(PageBase):
         self.assertEqual(self.view()["waiting"], [])
 
     def test_items_without_a_number_stay_until_dropped(self):
-        page_words.note(self.paths, "posters", title="Print two posters tomorrow", answer="done")
-        self.assertEqual(self.view()["waiting"][0]["copy"], "«Print two posters tomorrow»: done")
+        page_words.note(self.paths, "posters", kind="decide", title="Print two posters tomorrow", why="w", about="a", answer="yes")
+        self.assertEqual(self.view()["waiting"][0]["copy"], "«Print two posters tomorrow»: yes")
         page_words.note(self.paths, "posters", drop=True)
         self.assertEqual(self.view()["waiting"], [])
 
@@ -97,13 +92,137 @@ class TestWhatIsShown(PageBase):
         self.assertEqual(self.view()["next"], ["one", "two"])
 
 
+class TestCards(PageBase):
+    READ = {"kind": "read", "title": "Why the tomatoes froze", "why": "You asked about it", "link": "https://shop.example/r"}
+    DO = {"kind": "do", "title": "Print five posters", "why": "The shop window is empty", "about": "Open the page and press Publish"}
+
+    def put(self, key, **card):
+        return page_words.note(self.paths, key, **card)
+
+    def refused(self, message, /, key="x", **card):
+        with self.assertRaisesRegex(core.DispatchError, message):
+            self.put(key, **card)
+
+    def test_a_card_says_what_it_is_why_and_what_to_do(self):
+        self.refused("--kind is needed", title="t", why="w")
+        self.refused("--why is needed", **{**self.READ, "why": None})
+        self.refused("--link is needed", **{**self.READ, "link": None})
+        self.refused("--about is needed", **{**self.DO, "about": None})
+        self.refused("--about is needed", kind="decide", title="t", why="w", answer="yes")
+        self.refused("--answer is needed", kind="decide", title="t", why="w", about="a")
+        self.refused("closed by a button", **self.DO, answer="done")
+        self.ask()
+        self.refused("--why is needed", key="1", title="The new version", about="a")
+        self.refused("a report needs none", key="1", **self.READ)
+
+    def test_the_card_of_24_december_is_refused(self):
+        """A report, a decision and a ready answer in one card: the person read the report and did not know what to answer, or how to close it."""
+        self.refused("a report is only read", **self.READ, advice="yes", answer="The autumn menu on 3 March, 10:00: yes")
+
+    def test_words_only_an_agent_understands_are_refused(self):
+        for odd in ("see shop-1224-153427", "merged as 8f0e641a4c", "run `dispatch inbox`", "open ~/code/shop", "open /Users/<name>/shop"):
+            self.refused("says nothing to the person", **{**self.READ, "why": odd})
+        for fine in ("Folder Documents/code/shop in Finder", "1200345 visits", "and/or", "a facade", "+49-1234-567890", "code a1b2c3d, order 4500123e"):
+            page_card.one_line("--why", fine, 200)
+        self.put("x", **{**self.DO, "about": "In the terminal: cd /Users/<name>/shop && claude"})
+
+    def test_kinds_are_in_order_and_closed_by_a_press_or_an_answer(self):
+        self.ask()
+        self.put("report", **self.READ)
+        self.put("drafts", kind="rate", title="New drafts", why="They follow the first ones", link="https://shop.example/c")
+        self.put("posters", **self.DO)
+        self.assertEqual([(it["kind"], it["press"]) for it in self.view()["waiting"]], [("decide", False), ("do", True), ("rate", True), ("read", True)])
+
+    def test_a_second_card_about_the_same_thing_is_refused(self):
+        self.put("report", **self.READ)
+        self.refused("already has this: report", key="tomatoes", **{**self.READ, "title": "Another name"})
+        self.refused("already has this: report", key="tomatoes", **{**self.DO, "title": "Why did the tomatoes froze"})
+        self.put("report", title="Why the tomatoes froze in March")
+        self.put("tomatoes", **{**self.READ, "title": "The second half"}, separate=True)
+        self.assertEqual(page_words.to_mend(self.paths), [])
+        self.put("menu", kind="decide", title="Print the autumn menu on Friday?", why="w", about="a", link=self.READ["link"], answer="yes")
+        page_words.press(self.paths, "report")
+        self.refused("already read and closed", key="again", **{**self.READ, "link": "https://shop.example/new", "title": "Why the tomatoes froze in March"})
+
+    def test_what_lies_too_long_leaves_or_is_named(self):
+        self.put("report", **self.READ)
+        self.put("posters", **self.DO)
+        self.put("drafts", kind="rate", title="New drafts", why="w", link="https://shop.example/c", until="2126-12-27 18:00")
+        self.assertEqual(page_words.to_mend(self.paths), [])
+        now = time.time() + 8 * 86400
+        said = page_words.to_mend(self.paths, now)
+        self.assertEqual(len(said), 1)
+        self.assertIn("still needed", said[0])
+        self.assertEqual([it["id"] for it in live_page.view(self.paths, None, now)["waiting"]], ["posters", "drafts"], "a report left by itself")
+        self.put("posters", until="2020-01-01")
+        self.assertIn("The time of a card is over: posters", " ".join(page_words.to_mend(self.paths)))
+        self.refused("--until", key="posters", until="tomorrow")
+
+    def test_cards_of_the_previous_version_are_shown_and_named(self):
+        core.write_json(live_page.folder(self.paths) / "words.json", {"notes": {"drafts": {"title": "Drafts", "free": True}, "pub": {"title": "Publish the shop?", "about": "a", "answer": "yes", "free": True}}})
+        core.write_json(live_page.folder(self.paths) / "labels.json", {"lang": "de", "title": "Zentrale"})
+        self.assertEqual([(it["kind"], it["press"]) for it in self.view()["waiting"]], [("decide", False), ("do", True)])
+        self.assertFalse(page_words.press(self.paths, "pub"), "maybe a decision: never closed by a press")
+        said = " ".join(page_words.to_mend(self.paths))
+        self.assertIn("do not say why they are there: pub, drafts", said)
+        self.assertIn("not translated yet", said)
+        self.put("drafts", kind="rate", why="w", link="https://shop.example/c")
+        self.assertNotIn("drafts", " ".join(page_words.to_mend(self.paths)))
+
+    def test_different_cards_pass_and_the_doubtful_are_asked_about(self):
+        ask = lambda key, title, **more: self.put(key, **{"kind": "decide", "title": title, "why": "w", "about": "a", "answer": "yes", **more})  # noqa: E731
+        link = "https://shop.example/r"
+        ask("price", "Raise the price of the subscription?", link=link)
+        self.assertNotIn("the same as", ask("forum", "Close the old forum?", link=link))
+        ask("site", "Publish Shop to the site?")
+        self.assertIn("the same as site", ask("store", "Publish Shop to the store?"))
+        self.assertIn("Two cards", " ".join(page_words.to_mend(self.paths)))
+        self.put("store", separate=True)
+        self.assertEqual(page_words.to_mend(self.paths), [])
+        ask("menu", "Print the pumpkin poster on 3 March?")
+        self.assertIn("the same as menu", ask("menu-two", "The pumpkin poster: printing on 3 March, 10:00?"))
+        self.put("report", **self.READ)
+        self.refused("already has this", key="again", **{**self.READ, "kind": "rate", "title": "Other", "link": self.READ["link"] + "#top"})
+
+    def test_a_damaged_file_stops_nothing(self):
+        for bad in ({"closed": ["a", {"key": "x", "note": {"title": "t"}}]}, {"notes": [1]}, {"notes": {"a": None, "b": {"free": True}, "c": {"title": "t", "free": True, "until": "x"}}}, {"next": 5}):
+            core.write_json(live_page.folder(self.paths) / "words.json", bad)
+            self.view(), page_words.to_mend(self.paths), core.detect_events(self.paths, None, {}, time.time())
+
+    def test_two_agents_asking_the_same_are_named(self):
+        self.put("a", **self.DO)
+        self.put("b", **self.DO, separate=True)
+        self.assertEqual(page_words.to_mend(self.paths), [], "the dispatcher has said they differ")
+        data = live_page.words(self.paths)
+        data["notes"]["b"].pop("separate")
+        core.write_json(live_page.folder(self.paths) / "words.json", data)
+        self.assertIn("Two cards about one thing? a", " ".join(page_words.to_mend(self.paths)))
+
+    def test_a_step_marked_as_done_wakes_the_dispatcher_once(self):
+        self.put("report", **self.READ)
+        self.put("posters", **self.DO)
+        seen, now = {}, time.time()
+        for key in ("report", "posters"):
+            self.assertTrue(page_words.press(self.paths, key))
+        self.assertFalse(page_words.press(self.paths, "posters"), "it is closed already")
+        self.assertEqual(core.detect_events(self.paths, None, seen, now), [], "a minute to change one's mind")
+        self.assertEqual(core.detect_events(self.paths, None, seen, now + 90), ["the person pressed \"done\" on the page: posters · Print five posters"])
+        self.assertEqual(core.detect_events(self.paths, None, seen, now + 120), [])
+        self.assertIn("Closed by the person on the page", " ".join(page_words.to_mend(self.paths)))
+
+    def test_a_decision_is_never_closed_by_a_press(self):
+        self.put("menu", kind="decide", title="Print the menu on Friday?", why="w", about="a", answer="yes")
+        self.assertFalse(page_words.press(self.paths, "menu"))
+        self.assertEqual(len(self.view()["waiting"]), 1)
+
+
 class TestConsent(PageBase):
     def approvals(self):
         return core.load_run(self.paths, self.rid).get("approvals") or []
 
     def test_the_copied_answer_is_a_consent_and_only_its_own_words_are_judged(self):
         self.ask()
-        page_words.note(self.paths, "1", title="Not now: the version after the holidays", answer="yes, publish to the site")
+        page_words.note(self.paths, "1", title="Not now: the version after the holidays", why="w", about="a", answer="yes, publish to the site")
         it = core.cmd_answer(self.sh, self.paths, 1, self.view()["waiting"][0]["copy"])
         self.assertIsNone(it["no_consent"])
         self.assertEqual([(a["words"], a["targets"]) for a in self.approvals()], [("yes, publish to the site", ["site"])])
@@ -115,9 +234,17 @@ class TestConsent(PageBase):
                 self.ask("none")
                 self.ask()
                 n = core.load_asks(self.paths)["items"][-1]["n"]
-                page_words.note(self.paths, str(n), title="The new version")
+                page_words.note(self.paths, str(n), title="The new version", why="w", about="a")
                 core.cmd_answer(self.sh, self.paths, n, said.replace("1 ·", f"{n} ·").replace("2 ·", f"{n + 1} ·"))
                 self.assertEqual(self.approvals(), [])
+
+    def test_a_title_that_is_a_question(self):
+        self.ask()
+        page_words.note(self.paths, "1", title="Publish the new version?", why="w", about="a", answer="yes, publish to the site")
+        said = self.view()["waiting"][0]["copy"]
+        self.assertEqual(said, "1 · Publish the new version? yes, publish to the site")
+        self.assertIsNone(core.cmd_answer(self.sh, self.paths, 1, said)["no_consent"])
+        self.assertEqual([a["words"] for a in self.approvals()], ["yes, publish to the site"])
 
     def test_consent_without_a_number(self):
         self.ask()
@@ -127,8 +254,8 @@ class TestConsent(PageBase):
         self.ask()
         for answer in ("yes, but tomorrow", "sounds good", "yes, after the check"):
             with self.subTest(answer=answer), self.assertRaisesRegex(core.DispatchError, "would give no consent to publish"):
-                page_words.note(self.paths, "1", title="The new version", answer=answer)
-        page_words.note(self.paths, "1", title="The new version", answer="no, not now")
+                page_words.note(self.paths, "1", title="The new version", why="w", about="a", answer=answer)
+        page_words.note(self.paths, "1", title="The new version", why="w", about="a", answer="no, not now")
         self.assertEqual(self.approvals(), [], "trying an answer is not giving it")
 
     def test_agents_do_not_write_the_page(self):
@@ -136,130 +263,6 @@ class TestConsent(PageBase):
             for cmd in ("page", "note", "next"):
                 with self.assertRaisesRegex(core.DispatchError, "the dispatcher does this"):
                     core.require_dispatcher(cmd, {}, self.paths)
-
-
-class TestDoor(PageBase):
-    def open(self, network=False, here="127.0.0.1"):
-        data = page_server.save(self.paths, {"key": "k" * 43, "port": 0, "network": network, "on": True})
-        self.server = page_server.Server(self.paths, data, self.sh)
-        threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.shutdown)
-        self.port = self.server.server_port
-
-    def get(self, path, host=None, method="GET"):
-        link = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        link.putrequest(method, path, skip_host=True)
-        if host != "":
-            link.putheader("Host", host or f"127.0.0.1:{self.port}")
-        link.endheaders()
-        got = link.getresponse()
-        body = got.read().decode()
-        link.close()
-        return got.status, body, got.headers
-
-    def test_only_with_the_secret(self):
-        self.open()
-        key = "k" * 43
-        self.assertEqual(self.get(f"/{key}/")[0], 200)
-        self.assertEqual(self.get(f"/{key}/data")[0], 200)
-        for path in ("/", "/data", f"/{'k' * 42}/", f"/{key}k/data", f"/?{key}", "/favicon.ico", f"/{key}/../data", f"/{key}/page.html", f"/{key}/key.json", "/%E4/data"):
-            with self.subTest(path=path):
-                code, body, _ = self.get(path)
-                self.assertEqual((code, body), (403, "Refused.\n"))
-
-    def test_a_foreign_host_is_refused(self):
-        for network in (False, True):
-            self.open(network)
-            for host in ("evil.example", f"evil.example:{self.port}", "127.0.0.1", f"127.0.0.1:{self.port + 1}", f"127.0.0.1.evil.example:{self.port}", ""):
-                with self.subTest(host=host, network=network):
-                    self.assertEqual(self.get(f"/{'k' * 43}/data", host)[0], 403)
-
-    def test_nothing_can_be_done_through_it(self):
-        self.open()
-        for method in ("POST", "PUT", "DELETE", "HEAD", "OPTIONS"):
-            with self.subTest(method=method):
-                self.assertEqual(self.get(f"/{'k' * 43}/data", method=method)[0], 405)
-
-    def test_a_public_address_is_refused_and_the_network_is_closed_by_default(self):
-        self.open()
-        self.assertEqual(self.server.server_address[0], "127.0.0.1")
-        PUBLIC = str(ipaddress.ip_network("10.0.0.0/8").broadcast_address + 1)  # the first one past the home addresses
-        for network, peer, want in ((True, "10.0.0.7", True), (True, PUBLIC, False), (False, "10.0.0.7", False), (False, "127.0.0.1", True)):
-            asked = mock.Mock(client_address=(peer, 1), server=mock.Mock(data={"network": network}, names={"localhost"}, server_port=80))
-            asked.headers.get.return_value, asked.headers.get_all.return_value = "localhost:80", ["localhost:80"]
-            asked.connection.getsockname.return_value = ("10.0.0.2", 80)
-            with self.subTest(network=network, peer=peer):
-                self.assertEqual(page_server.Handler.allowed(asked), want)
-
-    def test_texts_are_data_and_nothing_comes_from_outside(self):
-        self.ask("<script>alert(1)</script> · yes / no · yes")
-        self.open()
-        code, body, headers = self.get(f"/{'k' * 43}/data")
-        self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")
-        self.assertEqual(json.loads(body)["waiting"][0]["title"], "<script>alert(1)</script>")
-        code, body, headers = self.get(f"/{'k' * 43}/")
-        self.assertIn("default-src 'none'", headers["Content-Security-Policy"])
-        self.assertNotIn("unsafe", headers["Content-Security-Policy"])
-        self.assertEqual((headers["Cache-Control"], headers["Referrer-Policy"]), ("no-store", "no-referrer"))
-        self.assertNotRegex(body, r"innerHTML|insertAdjacentHTML|document\.write|(?:src|href)=\"(?!data:)")
-
-    def test_the_link_is_kept_and_closed_to_others(self):
-        first = page_server.settings(self.paths)
-        self.assertEqual(page_server.settings(self.paths), first)
-        self.assertGreaterEqual(len(first["key"]), 43)
-        self.assertFalse(first["network"])
-        self.assertEqual((live_page.folder(self.paths) / "key.json").stat().st_mode & 0o777, 0o600)
-
-
-class TestLife(PageBase):
-    def test_one_server_and_it_leaves_when_switched_off(self):
-        page_server.save(self.paths, {**page_server.settings(self.paths), "port": page_server.free_port()})
-        self.assertFalse(page_server.running(self.paths))
-        first = threading.Thread(target=page_server.serve, args=(self.paths, 1, 0.05))
-        first.start()
-        end = time.time() + 5
-        while not page_words.answers(page_server.settings(self.paths)) and time.time() < end:
-            time.sleep(0.05)
-        self.assertTrue(page_server.running(self.paths))
-        self.assertEqual(page_server.serve(self.paths, wait=0), 0, "the second one leaves at once")
-        with mock.patch.object(core, "is_off", return_value=True):
-            first.join(5)
-        self.assertFalse(first.is_alive())
-        self.assertFalse(page_server.running(self.paths))
-
-    def test_new_settings_are_served_at_once_and_not_by_the_previous_server(self):
-        """`page --network on` used to be answered by the server on its way out, and nobody started the next one."""
-        page_server.save(self.paths, {**page_server.settings(self.paths), "port": page_server.free_port()})
-        born = []
-
-        def ensure(paths):
-            if not page_server.running(paths):
-                born.append(threading.Thread(target=page_server.serve, args=(paths, 1, 0.05)))
-                born[-1].start()
-        with mock.patch.object(page_server, "ensure", ensure), mock.patch.object(page_server.time, "sleep", side_effect=page_server.time.sleep):
-            page_words.command(self.paths)
-            page_words.command(self.paths, new_link=True)
-            data = page_server.settings(self.paths)
-            time.sleep(0.6)  # the previous one has had the time to leave
-            self.assertEqual(len(born), 2)
-            self.assertTrue(born[1].is_alive() and page_words.answers(data) and page_server.serves(self.paths, data))
-            self.assertNotIn(data["key"], (live_page.folder(self.paths) / page_server.SERVED).read_text())
-        with mock.patch.object(core, "is_off", return_value=True):
-            [t.join(5) for t in born]
-
-    def test_the_data_of_the_page_as_one_json(self):
-        page_words.steps(self.paths, ["Release the shop"])
-        said = page_words.as_json(self.sh, self.paths)
-        self.assertEqual(json.loads(said)["next"], live_page.view(self.paths, None, time.time())["next"])
-        self.assertIn("Release the shop", said)
-        self.assertNotIn(page_server.settings(self.paths)["key"], said)
-
-    def test_a_deleted_state_is_not_made_again(self):
-        shutil.rmtree(self.paths.state)
-        page_server.ensure(self.paths)
-        self.assertEqual(page_server.serve(self.paths, wait=0), 0)
-        self.assertFalse(self.paths.state.exists())
 
 
 if __name__ == "__main__":

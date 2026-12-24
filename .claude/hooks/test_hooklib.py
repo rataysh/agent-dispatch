@@ -4,7 +4,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from hooklib import commands  # noqa: E402
+from hooklib import commands, with_values  # noqa: E402
 
 
 def argvs(cmd):
@@ -28,6 +28,11 @@ class CommandsTests(unittest.TestCase):
 
     def test_cd_is_followed(self):
         self.assertEqual(commands("cd a && git status", "/r")[-1], (["git", "status"], Path("/r/a")))
+
+    def test_a_value_made_by_a_command_is_not_put_in(self):
+        """N=$($D request …) was cut at the space, and "$($D" stood in place of $N: a command that is not there."""
+        said = with_values({"tool_input": {"command": "D=/x/dispatch; N=$($D request a); $D start --request $N"}})["tool_input"]["command"]
+        self.assertTrue(said.endswith("/x/dispatch start --request $N"), said)
 
 
 if __name__ == "__main__":

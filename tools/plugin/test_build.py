@@ -120,6 +120,21 @@ class PluginTests(unittest.TestCase):
         (state / "off").write_text("")
         self.assertEqual(self.hook(*guards, state=state, session_id="S1", **push).stdout, "")
 
+    def test_the_dispatcher_hands_over_after_a_quick_look(self):
+        """Through the plugin's own hook.sh and every row of its hooks.json that has the guard."""
+        state = self.root / "hands/state"
+        state.parent.mkdir()
+        self.hook("prompt", state=state, session_id="S1", prompt="/agent-dispatch:dispatch")
+        rows = [r["matcher"].split("|") for r in self.json("hooks/hooks.json")["hooks"]["PreToolUse"] if "own-work-guard" in r["hooks"][0]["command"]]
+        self.assertLessEqual({"Bash", "Read", "Grep", "WebSearch", "WebFetch", "Write", "Edit", "Agent", "mcp__.*"}, {tool for row in rows for tool in row})
+
+        def ask(tool: str, session: str = "S1", **inp) -> str:
+            return self.hook("guards", "own-work-guard", state=state, session_id=session, prompt_id="p1", cwd=str(self.root), tool_name=tool, tool_input=inp).stdout
+        self.assertEqual([bool(ask("WebSearch", query="x")) for _ in range(3)], [False, False, True])
+        self.assertIn("dispatch start", ask("Agent", prompt="x", model="opus"))
+        self.assertEqual(ask("Bash", command=f"{state}/core/tools/dispatch/dispatch start --project shop --title T --task-file /tmp/t.md"), "")
+        self.assertEqual(ask("WebSearch", session="S2", query="x"), "")
+
     def test_a_path_with_the_word_starts_no_script(self):
         """Only the message counts, as README says; when it cannot be cut out of the event, the script looks itself."""
         fake = self.root / "bin"

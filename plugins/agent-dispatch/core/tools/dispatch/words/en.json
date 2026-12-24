@@ -187,5 +187,16 @@
   ],
   "secret_name": [
     "password|passwd"
+  ],
+  "idle": [
+    "\\bnothing\\b[^.!?;]{0,40}\\b(?:needed|required|expected|(?:from|of) you)\\b|\\bnothing (?:for you )?to do\\b",
+    "\\bno (?:action|step|answer|reply|input)s?\\b[^.!?;]{0,30}\\b(?:needed|required|(?:from|of) you)\\b",
+    "(?:\\bnot|n['’]t|\\bno) (?:have|need) to do anything\\b|\\bdo not need to do\\b|\\bjust wait\\b"
+  ],
+  "idle_besides": [
+    "\\b(?:else|more|further)\\b"
+  ],
+  "idle_branch": [
+    "\\bif\\b|[\\\"“](?:yes|no)[\\\"”]|\\b(?:yes|no)\\s*:|\\ba (?:yes|no)\\b"
   ]
 }

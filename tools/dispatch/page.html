@@ -10,8 +10,9 @@
 <style nonce="{{nonce}}">
 :root { --bg: #eef0f3; --card: #fff; --ink: #14171c; --soft: #59616e; --line: #d8dce2; --act: #0a5c8a; --on-act: #fff; --ok: #1c7a45; --bad: #b3261e; --box: #f4f6f8; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #101318; --card: #1b2027; --ink: #eceff3; --soft: #a3acb8; --line: #323943; --act: #7cc4ee; --on-act: #06202f; --ok: #6fcf97; --bad: #ff9a90; --box: #12161b; }
+  :root:not([data-theme="light"]) { --bg: #101318; --card: #1b2027; --ink: #eceff3; --soft: #a3acb8; --line: #323943; --act: #7cc4ee; --on-act: #06202f; --ok: #6fcf97; --bad: #ff9a90; --box: #12161b; }
 }
+:root[data-theme="dark"] { --bg: #101318; --card: #1b2027; --ink: #eceff3; --soft: #a3acb8; --line: #323943; --act: #7cc4ee; --on-act: #06202f; --ok: #6fcf97; --bad: #ff9a90; --box: #12161b; }
 * { box-sizing: border-box; margin: 0; }
 body { background: var(--bg); color: var(--ink); font: 18px/1.45 system-ui, -apple-system, Roboto, sans-serif; -webkit-text-size-adjust: 100%; overflow-wrap: anywhere;
   padding: 16px max(16px, env(safe-area-inset-right)) calc(40px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
@@ -25,13 +26,19 @@ header { display: flex; flex-wrap: wrap; justify-content: space-between; align-i
 h2 { font-size: 24px; line-height: 1.2; margin: 32px 0 12px; }
 h2 span { color: var(--soft); font-weight: 400; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+.kind { display: inline-block; margin-right: 8px; padding: 2px 10px; border-radius: 999px; background: var(--act); color: var(--on-act); font-size: 14px; font-weight: 600; }
+.kind.read { background: var(--line); color: var(--ink); }
 .from { color: var(--soft); font-size: 15px; }
 h3 { font-size: 20px; line-height: 1.3; margin: 2px 0 0; }
 .card p { margin-top: 8px; }
 .card a { display: inline-block; padding: 10px 0; color: var(--act); font-weight: 600; text-underline-offset: 3px; }
+.card b { display: block; color: var(--soft); font-size: 14px; font-weight: 600; }
 .what { color: var(--soft); font-size: 15px; margin-top: 12px; }
 .copy { width: 100%; margin-top: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--box); white-space: pre-wrap; -webkit-user-select: all; user-select: all; }
 button { width: 100%; min-height: 52px; margin-top: 10px; border: 0; border-radius: 12px; background: var(--act); color: var(--on-act); font: inherit; font-weight: 600; cursor: pointer; touch-action: manipulation; }
+button.quiet { width: auto; min-height: 44px; margin: 0; padding: 0 12px; background: none; color: var(--act); }
+.leaves { color: var(--soft); font-size: 15px; }
+.back { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; padding: 4px 4px 4px 16px; border: 1px dashed var(--line); border-radius: 12px; color: var(--soft); font-size: 15px; }
 button:active { opacity: .8; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .said { min-height: 0; font-size: 15px; color: var(--ok); font-weight: 600; }
@@ -51,10 +58,12 @@ ol.list li::before { content: counter(n); color: var(--soft); font-variant-numer
 <header><h1 id="title"></h1><div id="state" role="status">…</div></header>
 <div id="lost" role="alert" hidden></div>
 <main id="main"></main>
+<script type="application/json" id="still">{{still}}</script>
 <script nonce="{{nonce}}">
 "use strict";
 const EVERY = 10000, WAIT = 8000, OLD = 30000;
 const $ = id => document.getElementById(id);
+const still = JSON.parse($("still").textContent);  // a copy published on claude.ai: the data is here, there is nobody to ask
 let shown = "", last = null, labels = null, asking = false;
 
 // Texts only ever become text: nothing on this page is made from HTML of the data.
@@ -98,11 +107,31 @@ async function copy(text, box, said) {
   said.textContent = done ? labels.copied : labels.not_copied;
 }
 
-function waiting(it) {
-  const box = el("div", "copy", it.copy), said = el("p", "said"), button = el("button", "", labels.copy);
-  said.setAttribute("role", "status");
+// Closes a card that no agent waits for, or brings it back. The server takes nothing else.
+async function press(id, back, button, said) {
+  button.disabled = true;
+  try {
+    const got = await fetch("press", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, back }) });
+    if (!got.ok && got.status !== 409) throw new Error(got.status);  // 409: it is gone already, the new data will show it
+    shown = "";
+    await ask(true);
+  } catch {
+    said.className = "said bad";
+    said.textContent = labels.not_pressed;
+  }
+  button.disabled = false;
+}
+function push(text, does, name) {
+  const button = el("button", name || "", text);
   button.type = "button";
-  button.onclick = () => copy(it.copy, box, said);
+  button.onclick = () => does(button);
+  return button;
+}
+const part = (name, text) => text && el("p", "", el("b", "", name), text);
+
+function waiting(it) {
+  const said = el("p", "said"), box = el("div", "copy");
+  said.setAttribute("role", "status");
   let link = null;
   if (/^https?:\/\//.test(it.link)) {
     link = el("a", "", labels.look);
@@ -110,14 +139,28 @@ function waiting(it) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
   }
-  return el("article", "card", el("div", "from", [it.n, it.project].filter(Boolean).join(" · ")), el("h3", "", it.title), it.about && el("p", "", it.about), link,
-    it.advice && el("p", "", el("strong", "", labels.advice + ": "), it.advice), el("div", "what", it.whole ? labels.will_copy : labels.will_copy_start), box, button, said);
+  const late = it.until && it.until * 1000 < Date.now();
+  const from = el("div", "from", el("span", "kind " + it.kind, labels[it.kind]), [it.n, it.project].filter(Boolean).join(" · "));
+  const until = it.until && el("p", late ? "stopped" : "from", late ? labels.late : `${labels.until} ${time(it.until * 1000, true)}`);
+  const act = still && it.kind === "read" ? [el("p", "leaves", labels.still_read)]
+    : still && it.press ? copying(it, it.copy + labels.still_done, true, box, said)
+    : it.press ? [push(labels["press_" + it.kind], b => press(it.id, false, b, said)), said, el("p", "leaves", labels["leaves_" + it.kind])]
+    : copying(it, it.copy, it.whole, box, said);
+  return el("article", "card", from, el("h3", "", it.title), until, part(labels.why, it.why), part(labels["about_" + it.kind], it.about), link, part(labels.advice, it.advice), ...act);
+}
+function copying(it, text, whole, box, said) {
+  box.textContent = text;
+  return [el("div", "what", whole ? labels.will_copy : labels.will_copy_start), box, push(labels.copy, () => copy(text, box, said)), said, el("p", "leaves", still ? labels.still_leaves : labels.leaves_answer)];
+}
+function closed(it) {
+  const said = el("p", "said");
+  return el("div", "back", el("span", "", `${labels.taken_off}: ${it.title}`), said, push(labels.back, b => press(it.id, true, b, said), "quiet"));
 }
 function working(it) {
   const how = el("span", it.how === "stopped" ? "stopped" : "", labels[it.how]);
   const today = it.since && new Date(it.since * 1000).toDateString() === new Date().toDateString();
   const since = it.since ? `${labels.since} ${today ? new Date(it.since * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" }) : time(it.since * 1000, true)}` : "";
-  return el("div", "", el("h3", "", it.title), it.about && el("p", "", it.about), el("div", "from", it.project + " · ", how, since && " · " + since));
+  return el("div", "", el("h3", "", it.title), it.about && el("p", "", it.about), ...it.matters.map(m => el("p", "from", (/^\d+$/.test(m.id) ? m.id + " · " : "") + m.title)), el("div", "from", it.project + " · ", how, since && " · " + since));
 }
 function section(name, items, make, wrap) {
   const head = el("h2", "", labels[name]);
@@ -134,7 +177,7 @@ function draw(data) {
   document.documentElement.lang = labels.lang;
   document.title = (data.waiting.length ? `(${data.waiting.length}) ` : "") + labels.title;
   $("title").textContent = labels.title;
-  $("main").replaceChildren(section("waiting", data.waiting, waiting), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", text)), "ol"));
+  $("main").replaceChildren(section("waiting", data.waiting, waiting), ...data.closed.map(closed), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", text)), "ol"));
 }
 function state(lost) {
   document.body.classList.toggle("old", lost);
@@ -142,7 +185,8 @@ function state(lost) {
   if (lost) $("lost").textContent = last ? `${labels.lost} ${time(last)}` : "No connection to the computer.";
   if (last) $("state").textContent = `${labels.updated} ${time(last)}`;
 }
-async function ask() {
+async function ask(now) {
+  while (now && asking) await new Promise(go => setTimeout(go, 50));  // the answer on its way is older than the press
   if (asking) return;
   asking = true;
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), WAIT);
@@ -166,11 +210,16 @@ function back() {
   if (last && Date.now() - last > OLD) $("state").textContent = labels.connecting;
   ask();
 }
-document.addEventListener("visibilitychange", back);
-addEventListener("pageshow", back);
-addEventListener("online", back);
-setInterval(() => document.hidden || ask(), EVERY);
-ask();
+if (still) {
+  draw(still);
+  $("state").textContent = `${labels.still_at} ${time(still.at * 1000, true)}. ${labels.still_note}`;
+} else {
+  document.addEventListener("visibilitychange", back);
+  addEventListener("pageshow", back);
+  addEventListener("online", back);
+  setInterval(() => { document.hidden || ask(); }, EVERY);
+  ask();
+}
 </script>
 </body>
 </html>

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""The server of the dispatcher's live page: one per machine, only for looking. `ensure` starts it; `python3 page_server.py <state>` is the server itself.
+"""The server of the dispatcher's live page: one per machine. `ensure` starts it; `python3 page_server.py <state>` is the server itself.
 
 What protects it, since the page shows private things:
-- only GET, two addresses: the page and its data; nothing here writes or runs a command of the person;
+- GET of two addresses, the page and its data, and one POST, a press that closes a card or brings it back (page_words.press): it answers no agent, consents to
+  nothing and runs no command. It is taken only from the page itself: JSON, and `Origin` is the address of the page;
 - a long random secret in the path (`<state>/page/key.json`, 0600), compared in constant time; without it every address answers the same refusal;
-- by default only this computer (127.0.0.1). `dispatch page --network on` opens it to the local network, and then too only to private addresses;
+- by default only this computer (127.0.0.1). `dispatch page --network on` (only in the mode local) opens it to the local network, and then too only to private addresses;
 - Host must be the address the request came to or this computer's name: a foreign site cannot reach it through its own domain name;
+- `dispatch page --mode tailscale` lets in one exact Tailscale name more (phone.py), over https and only for the login of this computer's owner. The page stays on 127.0.0.1, `tailscale serve`
+  brings the request. It hands any Host on as it came, so what carries the marks of a proxy is never taken for this computer itself;
 - nothing from outside, no cache, no referrer; the browser is told so in the headers. Texts reach the page as data and are never read as HTML.
 It leaves by itself: `dispatch off`, other settings, another version of the code, the state folder is gone.
 """
@@ -30,67 +33,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dispatch_core as core  # noqa: E402
 import live_page  # noqa: E402
+import phone  # noqa: E402
+from page_settings import computer, settings  # noqa: E402
 import switch  # noqa: E402
 import workshop  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
-PORT = 8377
+PRESS_MAX = 1000  # bytes
 AT_ONCE = 24  # connections; more are closed at once
 FRESH_SEC = 4  # the terminals are asked no more often, however many tabs are open
 SERVED = "served.json"
-KEYS = {"key": str, "port": int, "network": bool, "on": bool}
-
-
-# ---------------------------------------------------------------- settings
-
-
-def settings(paths) -> dict:
-    """{key, port, network, on}; the first time they are made: the link stays the same from then on."""
-    where = live_page.folder(paths) / "key.json"
-    data = core.read_json(where, None)
-    if isinstance(data, dict) and all(isinstance(data.get(k), t) for k, t in KEYS.items()) and len(data["key"]) >= 32:
-        return data
-    return save(paths, {"key": secrets.token_urlsafe(32), "port": free_port(), "network": False, "on": True})
-
-
-def save(paths, data: dict) -> dict:
-    workshop.private(paths.state)
-    where = live_page.folder(paths)
-    tmp = where / f".key.{secrets.token_hex(6)}"
-    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "w", encoding="utf-8") as f:
-        json.dump(data, f)
-    tmp.replace(where / "key.json")
-    return data
-
-
-def free_port() -> int:
-    for port in range(PORT, PORT + 20):
-        with socket.socket() as s, contextlib.suppress(OSError):
-            s.bind(("127.0.0.1", port))
-            return port
-    return PORT
-
-
-def computer() -> str:
-    """This computer's name in the local network: unlike the address, it does not change."""
-    name = ""
-    with contextlib.suppress(OSError, subprocess.SubprocessError):
-        name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True, timeout=5).stdout.strip()
-    return (name or socket.gethostname().split(".")[0]).lower() + ".local"
-
-
-def address() -> str:
-    """The address in the local network, "" — none. Nothing is sent: the system only picks the way."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s, contextlib.suppress(OSError):
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        s.connect(("<broadcast>", 9))
-        return s.getsockname()[0]
-    return ""
-
-
-def links(data: dict) -> list[str]:
-    hosts = [computer(), address()] if data["network"] else ["127.0.0.1"]
-    return [f"http://{h}:{data['port']}/{data['key']}/" for h in hosts if h]
 
 
 # ---------------------------------------------------------------- one server per machine
@@ -122,10 +74,14 @@ def alive(paths) -> bool:
     return paths.runs.is_dir() and not core.is_off(paths)
 
 
+def wanted(paths) -> bool:
+    return os.environ.get("UML_PAGE") != "0" and alive(paths) and settings(paths)["on"]
+
+
 def ensure(paths) -> None:
     """The page is there while the dispatcher works. A failure here never stops the dispatcher: `dispatch page` tells about it. UML_PAGE=0 — no page (tests)."""
     with contextlib.suppress(OSError, ValueError, core.DispatchError):
-        if os.environ.get("UML_PAGE") != "0" and alive(paths) and settings(paths)["on"] and not running(paths):
+        if wanted(paths) and not running(paths):
             subprocess.Popen([sys.executable, "-B", str(Path(paths.hub) / "tools/dispatch/page_server.py"), str(paths.state)], cwd="/", start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -202,22 +158,46 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def by_phone(self) -> bool:
+        return not self.server.data["network"] and ipaddress.ip_address(self.client_address[0]).is_loopback and phone.comes(self.headers, self.server.data.get("phone"))
+
     def allowed(self) -> bool:
         """Who asks and by which name; the secret is looked at separately."""
+        if phone.proxied(self.headers):
+            return self.by_phone()
         peer = ipaddress.ip_address(self.client_address[0])
         host, _, port = (self.headers.get("Host") or "").strip().lower().rpartition(":")
         names = self.server.names | ({self.connection.getsockname()[0]} if self.server.data["network"] else set())
         return (peer.is_loopback or self.server.data["network"] and peer.is_private) and port == str(self.server.server_port) and host in names \
             and len(self.headers.get_all("Host") or []) == 1
 
-    def do_GET(self):
+    def asked(self) -> str | None:
+        """What is asked for after the secret; None — refused."""
         key, _, rest = self.path.partition("?")[0].removeprefix("/").partition("/")
-        if not self.allowed() or not hmac.compare_digest(key.encode(), self.server.data["key"].encode()) or rest not in ("", "data"):
+        return rest if self.allowed() and hmac.compare_digest(key.encode(), self.server.data["key"].encode()) else None
+
+    def do_POST(self):
+        import page_words
+        self.close_connection = True  # what is left of a refused body is not read as the next request
+        size = self.headers.get("Content-Length") or ""
+        if self.asked() != "press" or (phone.only(self.headers, "Origin") or "").lower() != ("https://" if self.by_phone() else "http://") + self.headers["Host"].strip().lower() \
+                or self.headers.get_content_type() != "application/json" or not (size.isascii() and size.isdigit() and int(size) <= PRESS_MAX):
+            return self.send_error(403)
+        try:
+            said = json.loads(self.rfile.read(int(size)))
+            done = isinstance(said, dict) and isinstance(said.get("id"), str) and page_words.press(self.server.paths, said["id"], said.get("back") is True)
+        except (ValueError, core.DispatchError):
+            done = False
+        self.give(200 if done else 409, json.dumps({"done": bool(done)}), "application/json")
+
+    def do_GET(self):
+        rest = self.asked()
+        if rest not in ("", "data"):
             return self.send_error(403)
         if rest == "data":
             return self.give(200, json.dumps(self.server.view(), ensure_ascii=False), "application/json")
         nonce = secrets.token_urlsafe(16)
-        self.give(200, (HERE / "page.html").read_text(encoding="utf-8").replace("{{nonce}}", nonce), "text/html", nonce)
+        self.give(200, live_page.PAGE.read_text(encoding="utf-8").replace("{{nonce}}", nonce).replace("{{still}}", "null"), "text/html", nonce)
 
     def send_error(self, code, message=None, explain=None):
         self.give(code if code in (400, 403, 408, 414, 431) else 405, "Refused.\n", "text/plain")
