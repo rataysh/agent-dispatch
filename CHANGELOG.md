@@ -2,6 +2,11 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.6.2
+
+- Other examples in the documents and in the messages of `dispatch page --also`.
+- A card that says "nothing is needed from you" is recognised in English and in the languages of your own words files: `idle`, `idle_besides`, `idle_branch`.
+
 ## 0.6.1
 
 - A project inside a folder Claude Code already trusts can be started; before, the plugin kept asking for a trust that Claude Code never asks about there.
