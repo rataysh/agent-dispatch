@@ -21,6 +21,7 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -234,7 +235,7 @@ def folder(run: dict) -> str:
 
 def require_clone(clone: Path, url: str, name: str) -> None:
     """The folder is the main copy of exactly this repository: otherwise the push goes to the wrong place."""
-    how = f"clone it: git clone {url} {clone}"
+    how = f"clone it: git clone {shlex.quote(url)} {shlex.quote(str(clone))}"
     if not (Path(clone) / ".git").is_dir():
         raise Broken(f"no repository {name} in {clone} — {how}")
     got = git(clone, "config", "--get-all", "remote.origin.url").stdout.split("\n")[:-1]

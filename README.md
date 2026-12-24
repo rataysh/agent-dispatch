@@ -6,16 +6,16 @@ A plugin for **Claude Code** and **Codex**: one chat runs many others. You give 
 
 ## Who it is for
 
-People who already use Claude Code or Codex, want several tasks going at once, and do not want to watch several windows. It uses your ordinary subscription, no separate key; agents in parallel use it up faster, and the plugin does not limit that.
+People who already use Claude Code or Codex, want several tasks going at once, and do not want to watch several windows. It uses your ordinary subscription, no separate key; agents in parallel use it up faster, and the plugin does not limit that. Claude agents run on Opus unless you name another model.
 
 ## Install
 
-You need:
+Never used a terminal much? Go by [First start, step by step](#first-start-step-by-step). In short, you need:
 
 - macOS (or Linux, at your own risk), `git` 2.41 or newer (`git --version`; with an older one `dispatch merge` refuses: it does not see everything in the search for keys);
-- Python 3.12, or late releases of 3.10 and 3.11, as `python3`. The one that comes with macOS is older: `brew install python`;
+- Python 3.12 or newer (late releases of 3.10 and 3.11 will do), as `python3`. The one that comes with macOS is older: `brew install python`;
 - Rust 1.78+ and a C compiler, once, for the terminal holder: `brew install rust`, `xcode-select --install`. Ubuntu, Debian: [rustup](https://rustup.rs) and `sudo apt install build-essential`;
-- a login shell that is zsh or bash: agents start through it; fish and csh will not do;
+- a login shell that is zsh (what a Mac has) or bash: agents start through it; csh works, fish is not tested;
 - [Claude Code](https://code.claude.com/docs) 2.1.329 or newer, logged in: agents are Claude Code by default. If you work in Codex only, its agents are Codex too.
 
 First read [what it may do on your computer](#safety), above all what stops a publication and what does not.
@@ -38,13 +38,41 @@ At the next start Codex asks you to review the plugin's hooks. Without them ever
 
 Or give the link to your agent: "Install this: https://github.com/rataysh/agent-dispatch". It follows [INSTALL.md](INSTALL.md).
 
+## First start, step by step
+
+For a Mac on which nothing is set up yet. Go to the next step only when the check is right.
+
+1. **Terminal.** Press Cmd+Space, type `Terminal`, press Enter. Commands are pasted there one at a time, each with Enter.
+2. **Apple's tools** (git and a compiler): `xcode-select --install`, agree in the window and wait for its end.
+3. **Python and Rust**, one of two ways:
+   - [Homebrew](https://brew.sh), a common installer of programs: do what its page says, also the lines "Next steps" it prints at the end. Then `brew install python rust`.
+   - Without it: Python from [python.org](https://www.python.org/downloads/), Rust from [rustup.rs](https://rustup.rs).
+4. **Claude Code:** install it [as its page says](https://code.claude.com/docs/en/setup), type `claude`, sign in with your subscription, leave with `/exit`.
+5. **Close the terminal window and open a new one**: the old one does not see new programs. Check:
+
+   | Type | It should say |
+   | --- | --- |
+   | `git --version` | 2.41 or newer; older — update Apple's tools in System Settings → General → Software Update, or `brew install git` |
+   | `python3 --version` | 3.12 or newer; 3.9 is Apple's own: step 3 is not done, or the window is an old one |
+   | `cargo --version` | 1.78 or newer |
+   | `cc --version` | a version, not an error |
+   | `claude --version` | 2.1.329 or newer; older — `claude update` |
+
+6. **The plugin.** Read [Safety](#safety) first: agents work with your rights and do not ask. Then the two commands for Claude Code from [Install](#install). Check: `claude plugin list` shows agent-dispatch, enabled.
+7. **A folder to try on**, not your real work: `mkdir ~/agent-try && cd ~/agent-try && claude`, answer that you trust the folder, `/exit`.
+8. **The dispatcher.** `cd ~ && claude`, then type `/agent-dispatch:dispatch`. It answers with the link of your board; open it in a browser. If Claude Code asks whether it may run a command that ends in `tools/dispatch/dispatch`, that is the plugin's own command.
+9. **A first task.** Write "connect ~/agent-try, there are no tests", then "in agent-try, write a file hello.txt with a short poem". The first start takes up to a minute more. Check: the task is on the board under "In work", and at the end hello.txt is in the folder: `open ~/agent-try`.
+
+It works? Connect a real project. Something is not as written here? Give the dispatcher, or any Claude chat, the words of the error.
+
 ## First run
 
-1. Open a new chat, in any folder, and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`). This chat is the dispatcher now; other chats stay ordinary.
+1. Open a new chat, in any folder, and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`). This chat is the dispatcher now; other chats stay ordinary. If Claude Code asks about its command `…/tools/dispatch/dispatch` each time, you may allow it for good: otherwise a chat that woke up while you were away waits at that question.
 2. Write "connect ~/Documents/site" — a git repository or an ordinary folder. The dispatcher says what is left to you: open that folder once in the program that will work there and answer that you trust it. Tell it also which command tests the project, if there is one.
 3. Give a task in plain words, in any language: "in site, make the header sticky". The first start builds the terminal holder: up to a minute, a few Rust libraries are downloaded.
 4. Questions come with numbers: "go 1", "2 — no, the blue one". "What is running?" shows the rest.
 5. The dispatcher's first answer has the link of your **board**, a live page: what waits for you, what is in work and what is next. Each card says why it is there and what to do; a button copies the answer for the chat, or takes off what you have read or done. For another language say "make the page German".
+6. Closed the chat or restarted the computer? Open a new chat and type `/agent-dispatch:dispatch` again: projects, cards and the link of the board are the same. Agents that were working stop with a restart; ask the dispatcher what was cut off.
 
 The board has three modes. Tell the dispatcher which one you want; "which mode is the board in?" shows the present one.
 

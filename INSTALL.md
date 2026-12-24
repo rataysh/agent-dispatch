@@ -32,13 +32,15 @@ Wait for a clear yes.
 ## 2. Programs
 
 - No `git` or `cc`: macOS — the person runs `xcode-select --install`; Ubuntu, Debian — `sudo apt install git build-essential`.
-- Git is not ok (older than 2.41): `brew install git`; on Linux the distribution is too old: stop and say so.
+- Git is not ok (older than 2.41): `brew install git`; without Homebrew the person updates Apple's Command Line Tools in System Settings → General → Software Update, and if git is still old, decides about Homebrew; on Linux the distribution is too old: stop and say so.
 - Python is not ok (macOS has 3.9): `brew install python`. On Linux the distribution is too old: stop, do not replace the system Python.
 - No `cargo`, or older than 1.78: `brew install rust`, or the official installer from rustup.rs.
 - No Homebrew: do not install it. Python — from python.org, Rust — from rustup.rs.
 - `claude` older than 2.1.329: ask to update.
 
-**Check:** `python ok` and `git ok` are printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell. zsh and bash are the tested ones; from csh and fish agents start too: the shell gives its PATH and settings, `sh` runs the line.
+Installed something? The person opens a **new terminal window**: an old one, and a chat in it, does not see new programs.
+
+**Check:** `python ok` and `git ok` are printed, and the last line of step 1 finds `python3`, `cargo` and `claude` or `codex`: agents start through this login shell. zsh, bash and csh are tested, fish is not.
 
 ## 3. The plugin
 
@@ -60,7 +62,7 @@ codex plugin add agent-dispatch@agent-dispatch
 
 ## 4. Tell the person
 
-1. Open a **new** chat and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`; at its start Codex asks to review the plugin's hooks). You cannot do it for them: only the person appoints the dispatcher.
+1. Open a **new** chat, in a new terminal window if programs were installed, and type `/agent-dispatch:dispatch` (Codex: `$agent-dispatch:dispatch`; at its start Codex asks to review the plugin's hooks). You cannot do it for them: only the person appoints the dispatcher.
 2. Then write "connect <folder>" and give a task in plain words. A git repository with a remote named `origin` — agents work in copies; without one, or an ordinary folder — right in its files, after a snapshot. If they ask to connect a repository as their own, finished work goes straight into its main branch, and their folder with that branch is brought up to date, unless a file git does not have or an edit there is in the way: then the folder stays as it was, and the dispatcher says so. Limits: README "Limits of `connect`". The first start takes up to a minute more: it builds the terminal holder.
 3. Off and on: `/agent-dispatch:off`, `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`). Removal: README "Switch off, update, remove".
 4. What you installed, and every step that was not done or not checked.

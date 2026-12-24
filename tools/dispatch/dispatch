@@ -7,7 +7,7 @@ import tarfile
 from pathlib import Path
 
 if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
-    sys.exit(f"dispatch: Python 3.12 is needed (or a fresh release of 3.10, 3.11), this is {sys.version.split()[0]} ({sys.executable})")
+    sys.exit(f"dispatch: Python 3.12 or newer is needed (or a fresh release of 3.10, 3.11), this is {sys.version.split()[0]} ({sys.executable})")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import backlog  # noqa: E402

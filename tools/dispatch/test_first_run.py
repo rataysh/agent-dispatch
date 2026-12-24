@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "testdata")]
@@ -123,6 +124,18 @@ class TestFirstRun(installed.Installed):
             self.assertFalse((self.person / "state/core/.claude/hooks/x.py").exists())
             path.chmod(was)
         self.appoint(**env)
+
+    def test_an_old_python_appoints_nobody_and_says_what_to_do(self):
+        """The Mac's own Python is 3.9: the chat was appointed, and then every command of it was refused by the guards."""
+        self.assertEqual(engine.personal.old_python((3, 12, 1)), "")
+        said = engine.personal.old_python((3, 9, 6))
+        for words in ("3.9.6", "brew install python", "python.org", "NEW terminal window"):
+            self.assertIn(words, said)
+        with mock.patch.dict(os.environ, {"UML_STATE": str(self.person / "none")}), mock.patch.object(engine.personal, "old_python", return_value="OLD"), mock.patch.object(engine, "appoint") as appoint:
+            os.environ.pop("UML_ROLE", None)
+            self.assertEqual(engine.claim({"session_id": "S", "cwd": "/", "prompt": f"/{workshop.BASE}:dispatch"}, "claude"), "OLD")
+            self.assertIsNone(engine.claim({"session_id": "S", "cwd": "/", "prompt": "hello"}, "claude"))
+        appoint.assert_not_called()
 
     def test_an_error_at_the_start_of_a_chat_names_its_own_event(self):
         self.appoint()

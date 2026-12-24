@@ -1297,7 +1297,7 @@ def update_local_main(sh: Shell, hub: Path, trunk: str = "main") -> str:
     if where is not None:  # main is checked out: fast-forward there (git forbids fetching into a checked-out branch)
         why = main_copy.forward(sh, where, repos.tip(trunk))
         return why and (f"The work is sent. The person's folder is NOT updated: {where} — {why}\nNothing in it was touched. Files named here that git does not have are to be "
-                        f"moved away first: an ordinary `git pull` replaces an ignored file without asking. Then `git -C {where} merge --ff-only {main_copy.KEEP} origin/{trunk}`")
+                        f"moved away first: an ordinary `git pull` replaces an ignored file without asking. Then `git -C {shlex.quote(str(where))} merge --ff-only {main_copy.KEEP} origin/{trunk}`")
     code, out, err = sh.git(hub, "fetch", "origin", f"{trunk}:{trunk}")
     return "" if code == 0 else f"The work is sent. The local branch {trunk} is NOT updated: " + clip(err or out, 200)
 

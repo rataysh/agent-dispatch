@@ -243,7 +243,7 @@ def claim(data: dict, program: str) -> str | None:
         if not is_own_command(data.get("prompt")):
             return None
         return switch.HOW + f" (the full path: {state}/core/tools/dispatch/dispatch). This chat is not the dispatcher until then."
-    return appoint(state, str(data["session_id"]), data.get("cwd"), program)
+    return personal.old_python() or appoint(state, str(data["session_id"]), data.get("cwd"), program)
 
 
 def appoint(state: Path, session: str, cwd: str | None, program: str) -> str:
@@ -272,7 +272,7 @@ def main(argv: list[str]) -> int:
         if os.environ.get("UML_ROLE") or os.environ.get("CLAUDE_CODE_SESSION_ID") or switch.off(state_dir()):
             print(switch.HOW if switch.off(state_dir()) else "engine: only the person appoints the dispatcher, with the plugin's command", file=sys.stderr)
             return 1
-        print(appoint(state_dir(), os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or f"codex-{secrets.token_hex(8)}", os.getcwd(), "codex"))
+        print(personal.old_python() or appoint(state_dir(), os.environ.get("CODEX_SESSION_ID") or os.environ.get("CODEX_THREAD_ID") or f"codex-{secrets.token_hex(8)}", os.getcwd(), "codex"))
         return 0
     try:
         data = json.load(sys.stdin) if not sys.stdin.isatty() else {}

@@ -173,6 +173,32 @@ class TestConnect(installed.Installed):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "c"}):
             self.assertRegex(self.connect(notes, name="last", checks="none")[-1], "for Claude agents.*&& claude`")
 
+    def test_a_trusted_folder_above_is_enough_for_claude(self):
+        """Claude Code asks nothing inside a trusted folder and writes no record there: the advice "open it once, answer yes" could never be fulfilled."""
+        home, config = self.root / "person", self.root / "claude-config"
+        site = home / "Documents/My Site"
+        site.mkdir(parents=True)
+        config.mkdir()
+        for trusted, ok in ((site, True), (home / "Documents", True), (home, False), (home / "Documents/My", False), (None, False)):
+            (config / ".claude.json").write_text(json.dumps({"projects": {str(site): {"hasTrustDialogAccepted": False}, **({str(trusted): {"hasTrustDialogAccepted": True}} if trusted else {})}}))
+            with self.subTest(trusted=trusted), mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config), "HOME": str(home)}):
+                self.assertEqual(trust.missing(site) == "", ok)
+
+    def test_an_old_git_is_named_before_the_work_not_at_its_merge(self):
+        real = connect.out
+        with mock.patch.object(connect, "out", lambda folder, *a: "git version 2.39.5 (Apple Git-154)" if a == ("--version",) else real(folder, *a)):
+            with self.assertRaisesRegex(connect.Refused, "git 2.41 or newer"):
+                self.connect(self.toys / "game", checks="none")
+            self.connect(self.folder(), name="plain", checks="none")  # an ordinary folder has no merge
+
+    def test_a_command_to_copy_survives_a_space_in_the_folder(self):
+        there = self.root / "work/My Site"
+        self.sh.git(self.root, "clone", "-q", str(self.root / "toys.git"), str(there))
+        with mock.patch.object(connect, "out", return_value=""), self.assertRaisesRegex(connect.Refused, "git -C '.*/My Site' remote set-head"):
+            connect.trunk(there)
+        with self.assertRaisesRegex(connect.repos.Broken, "git clone https://server.example/x '.*/No Such'"):
+            connect.repos.require_clone(self.root / "No Such", "https://server.example/x", "x")
+
     def test_off_connects_nothing(self):
         self.dispatch("off")
         with self.assertRaisesRegex(connect.Refused, "switched off"):

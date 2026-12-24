@@ -117,12 +117,17 @@ def require_no_secrets(wt, base: str, hub=None, not_secret: dict[str, str] | Non
                       "the dispatcher merges with --not-secret <code> \"<why>\", for each finding apart")
 
 
-def require_git(sh, wt) -> None:
+def old_git(said: str) -> str:
     """The search for secrets relies on GIT_ATTR_SOURCE (see secrets): an older git ignores it in silence, and a branch could hide a key."""
-    said = sh.git(wt, "--version")[1].strip()
     number = re.match(r"git version (\d+)\.(\d+)", said)
     if not number or (int(number[1]), int(number[2])) < OLDEST_GIT:
-        raise Refused(f"git {'.'.join(map(str, OLDEST_GIT))} or newer is needed, here it is \"{said[:60] or 'not known'}\": an older one does not see everything in the search for keys. Update git and repeat")
+        return (f"git {'.'.join(map(str, OLDEST_GIT))} or newer is needed, here it is \"{said[:60] or 'not known'}\": an older one does not see everything in the search for keys. Update git and repeat")
+    return ""
+
+
+def require_git(sh, wt) -> None:
+    if why := old_git(sh.git(wt, "--version")[1].strip()):
+        raise Refused(why)
 
 
 def require_hygiene(sh, wt, hub=None, trunk: str = places.MAIN, project_repo: bool = False) -> None:

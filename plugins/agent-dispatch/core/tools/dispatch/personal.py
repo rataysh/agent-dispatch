@@ -7,6 +7,8 @@ import json
 import os
 import pwd
 import shlex
+import sys
+import tarfile
 from pathlib import Path
 
 import address
@@ -19,6 +21,15 @@ CODE = {"stacks": "stacks", "tools": "tools", "hooks": ".claude/hooks", "skills"
         ".claude/skills": ".claude/skills", ".claude/agents": ".claude/agents"}  # the last two also work in the person's own chat there
 CODE_TYPES = (*TEXTS, ".py", ".sh", ".yaml", ".allow")
 BIG = 1_000_000
+
+
+def old_python(version=None) -> str:
+    """'' — this Python will do. macOS brings 3.9: there the chat would be appointed, and then the guards refuse its every command."""
+    if tuple(version or sys.version_info)[:2] >= (3, 10) and hasattr(tarfile, "data_filter"):
+        return ""
+    return (f"This chat is NOT the dispatcher: Python 3.12 or newer is needed, `python3` here is {'.'.join(map(str, tuple(version or sys.version_info)[:3]))} ({sys.executable}). "
+            "Tell the person: install it with `brew install python` or from https://www.python.org/downloads/, then open a NEW terminal window (an old one does not see it), "
+            "check `python3 --version`, start a new chat there and repeat the command. Do not work around it.")
 
 
 def home_of(cwd) -> Path | None:

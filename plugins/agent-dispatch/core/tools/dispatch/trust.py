@@ -22,7 +22,9 @@ def in_claude(folder: Path) -> bool:
         known = json.loads(claude_record().read_text(encoding="utf-8")).get("projects") or {}
     except (OSError, ValueError, AttributeError):
         known = {}
-    rows = [known.get(p) for p in {str(folder), os.path.realpath(folder)}]
+    # Inside a trusted folder Claude Code asks nothing and writes no record. A yes to the home folder itself holds for one session only: it does not count.
+    home = {Path.home(), Path(os.path.realpath(Path.home()))}
+    rows = [known.get(str(p)) for start in {Path(folder), Path(os.path.realpath(folder))} for p in (start, *start.parents) if p == start or p not in home]
     return any(isinstance(r, dict) and r.get("hasTrustDialogAccepted") is True for r in rows)
 
 
