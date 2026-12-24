@@ -104,7 +104,7 @@ To look at an agent's screen, ask the dispatcher for the command; leave the scre
 
 **Off and on:** `/agent-dispatch:off` and `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`), or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Nothing new starts, connects, merges or is brought back, and nothing is sent to agents, your answers included. A start or a message that has already begun is finished first, and the agent is named in the reply; if that takes longer than 40 seconds, the reply says to look at the status a little later. Agents that work at that moment finish and wait; a merge whose checks are running stops before it sends anything, a sending that has begun ends. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
 
-**Update:** agents that are working keep the version they started with.
+**Update:** agents that are working keep the version they started with. What is new: CHANGELOG.md.
 
 ```bash
 claude plugin marketplace update agent-dispatch && claude plugin update agent-dispatch@agent-dispatch

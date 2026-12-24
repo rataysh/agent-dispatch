@@ -59,6 +59,30 @@ class PluginTests(unittest.TestCase):
                 (repo / rel).write_text("x")
             build.build(self.root / "again")
 
+    def test_another_build_needs_another_version(self):
+        """Fixes went into dist under the number 0.6.0, already installed; `plugin update` compares the number only and would not bring them."""
+        dest, parts = self.root / "shop", self.root / "parts"
+        shutil.copytree(build.PARTS, parts)
+        manifest, rule = parts / "plugin.json.in", parts / "hooks/hook.sh.in"
+        ours = lambda: (dest / "plugins/agent-dispatch/hooks/hook.sh").read_text()  # noqa: E731
+        with mock.patch.multiple(build, PARTS=parts, require_all_in_git=lambda core: None), mock.patch("sys.stdout"), mock.patch("sys.stderr") as said:
+            self.assertEqual(build.main([str(dest)]), 0)
+            self.assertEqual(build.main([str(dest)]), 0, "the same once more is no change")
+            before = ours()
+            rule.write_text(before + "# a fix\n")
+            self.assertEqual(build.main([str(dest)]), 1)
+            told = "".join(str(c.args[0]) for c in said.write.call_args_list)
+            self.assertIn("raise `version` in tools/plugin/parts/plugin.json.in", told)
+            self.assertIn("hooks/hook.sh", told)
+            self.assertEqual(ours(), before, "the earlier build is not touched")
+            manifest.write_text(re.sub(r'("version": ")[^"]+', r"\g<1>99.0.0", manifest.read_text()))
+            self.assertEqual(build.main([str(dest)]), 0)
+            self.assertIn("# a fix", ours())
+
+    def test_every_version_is_in_the_changelog(self):
+        version = json.loads((build.PARTS / "plugin.json.in").read_text())["version"]
+        self.assertIn(f"\n## {version}\n", (build.REPO / "CHANGELOG.md").read_text())
+
     def test_documents_link_only_to_what_is_in_the_plugin(self):
         for path in self.plugin.rglob("*.md"):
             for m in build.LINK.finditer(re.sub(r"```.*?```|`[^`]*`", "", path.read_text(), flags=re.S)):

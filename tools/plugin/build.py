@@ -179,15 +179,35 @@ def build(dest: Path, extra: tuple[str, ...] = ()) -> Path:
     return plugin
 
 
+def tree(root: Path) -> dict[str, tuple]:
+    files = [root / ".claude-plugin/marketplace.json", *(root / "plugins" / NAME).rglob("*")]
+    return {p.relative_to(root).as_posix(): (p.read_bytes(), os.access(p, os.X_OK)) for p in files if p.is_file() and p.name != ".DS_Store" and "__pycache__" not in p.parts}
+
+
+def differ(one: dict, other: dict) -> list[str]:
+    return sorted(rel for rel in {*one, *other} if one.get(rel) != other.get(rel))
+
+
+def require_new_version(dest: Path, extra: tuple[str, ...]) -> None:
+    """dest may be somebody's catalogue already, and `plugin update` looks at the number only: another build under the same number reaches nobody."""
+    old = dest / "plugins" / NAME / ".claude-plugin/plugin.json"
+    if not old.is_file():
+        return
+    version = json.loads((PARTS / "plugin.json.in").read_text(encoding="utf-8"))["version"]
+    if json.loads(old.read_text(encoding="utf-8")).get("version") != version:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        build(Path(tmp), extra)
+        if changed := differ(tree(dest), tree(Path(tmp))):
+            raise Refused(f"{dest} already has another build of {version}, an update would not bring the changes: raise `version` in tools/plugin/parts/plugin.json.in "
+                          f"and write it in CHANGELOG.md. Changed: {', '.join(changed[:10])}. The earlier build is not touched")
+
+
 def stale() -> list[str]:
     """Files of the committed plugin that differ from what the sources give now."""
-    def tree(root: Path) -> dict[str, tuple]:
-        files = [root / ".claude-plugin/marketplace.json", *(root / "plugins" / NAME).rglob("*")]
-        return {p.relative_to(root).as_posix(): (p.read_bytes(), os.access(p, os.X_OK)) for p in files if p.is_file() and p.name != ".DS_Store" and "__pycache__" not in p.parts}
     with tempfile.TemporaryDirectory() as tmp:
         build(Path(tmp))
-        now, made = tree(REPO), tree(Path(tmp))
-    return sorted(rel for rel in {*now, *made} if now.get(rel) != made.get(rel))
+        return differ(tree(REPO), tree(Path(tmp)))
 
 
 def binary(plugin: Path) -> None:
@@ -221,6 +241,8 @@ def main(argv=None) -> int:
             return 0
         if args.extra and dest == REPO:
             raise Refused("--with needs a folder: the plugin in this repository is the ordinary one")
+        if dest != REPO:  # here it is rebuilt all the time while the work goes on
+            require_new_version(dest, tuple(args.extra))
         print(f"plugin: {build(dest, tuple(args.extra))}")
     except Refused as e:
         print(f"build: {e}", file=sys.stderr)
