@@ -39,9 +39,28 @@ class SeenTests(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(any(a[:2] == ["git", "push"] for a, _ in commands(cmd, "/r")))
 
+    def test_a_command_put_together_in_code_is_seen(self):
+        for code in ("import os\nos.system('git ' + 'push -f')", "import os\nc = 'git push -f'\nos.system(c)", "import subprocess as s\ns.run('git push -f'.split())", "import subprocess as s, shlex\ns.run(shlex.split('git push -f'))",
+                     "import os\nos.system(' '.join(['git', 'push', '-f']))", "import subprocess as s\ns.run(['git'] + ['push', '-f'])", "import subprocess as s\nx = ['push', '-f']\ns.run(['git', *x])"):
+            for cmd in (f'python3 -c "{code}"', f"python3 - <<'E'\n{code}\nE", f"cd /r && python3 <<E\n{code}\nE\nls", f"python3 -B - <<-'E' | cat\n{code}\nE"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a, _ in commands(cmd, "/r")), commands(cmd, "/r"))
+        self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a, _ in commands("node <<'E'\nrequire('child_process').execSync('git push -f')\nE", "/r")))
+        self.assertTrue(any(a[:3] == ["git", "push", "-f"] for a, _ in commands("npx nodemon --exec='git push -f'", "/r")))
+
+    def test_text_given_to_a_program_is_not_its_code(self):
+        code = "import os\nos.system('git push -f')"
+        for cmd in (f"python3 tool.py <<'E'\n{code}\nE", f"cat > a.py <<'E'\n{code}\nE", f"python3 -m json.tool <<'E'\n{code}\nE", f"cat <<'A'\npython3 - <<'E'\n{code}\nE\nA", f"python3 -c 'import sys' <<'E'\n{code}\nE",
+                    f"cat > notes.md <<'A'\npython3 - <<'E'\n{code}\nE\nA"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(any(a[:2] == ["git", "push"] for a, _ in commands(cmd, "/r")), commands(cmd, "/r"))
+        self.assertIn((["ls"], Path("/r")), commands(f"python3 - <<'E'\n{code}\nE\nls", "/r"))
+
     def test_odd_code_does_not_hang_or_break_the_guard(self):
         began = time.monotonic()
-        for cmd in ("node -e '" + "exec(\"a\", [" * 20000 + "'", "python3 -c '" + "(" * 5000 + "'", "python3 -c '" + "-" * 50000 + "1'"):
+        for cmd in ("node -e '" + "exec(\"a\", [" * 20000 + "'", "python3 -c '" + "(" * 5000 + "'", "python3 -c '" + "-" * 50000 + "1'",
+                    "python3 -c 'a = b + b; b = a + a; run(a)'", "python3 -c 'run(" + "+".join(["x"] * 3000) + ")'", "python3 - <<E\n" * 3000,
+                    "python3 -c '" + "; ".join(f"a{i + 1} = a{i} + a{i}" for i in range(40)) + "; a0 = str(1); run(a40)'"):
             commands(cmd, "/r")
         self.assertLess(time.monotonic() - began, 4)
 

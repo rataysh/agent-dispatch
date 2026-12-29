@@ -23,13 +23,13 @@ CLEAR = {
     "to the beta test": "store-beta", "don't forget to publish to the site": "site", "ship the site": "site", "only the site": "site",
     "update the description in Demo Store": "store-listing",
     "update the store page": "store-listing",
-    "go 39, publish the shelf.": "shelf", "publish the shelf": "shelf", "update the video shelf": "shelf", "publish it on shelf.example": "shelf",
-    "publish the fix to the shelf": "shelf", "publish the shelf and the site": "shelf site", "to the site, not to the shelf": "site",
+    "go 39, publish the kiosk.": "kiosk", "publish the kiosk": "kiosk", "update the video kiosk": "kiosk", "publish it on kiosk.example": "kiosk",
+    "publish the fix to the kiosk": "kiosk", "publish the kiosk and the site": "kiosk site", "to the site, not to the kiosk": "site",
     "publish the production build to the site": "site", "publish to the site, no need for production": "site",
-    "publish the shelf, leave the site alone": "shelf", "you may publish to the site": "site", "publish to the shelf, not to the site": "shelf",
+    "publish the kiosk, leave the site alone": "kiosk", "you may publish to the site": "site", "publish to the kiosk, not to the site": "kiosk",
 }
-NOTHING = ("publish the shelf to the site", "publish the shelf fix to the site", "publish the shelf to production", "publish the shelf and the game to production", "the shelf to the closed test", "fix the shelf",
-           "publish the shelf tomorrow", "don't publish the shelf", "I want my shelf to have the latest types", "looked at the shelf, all is well", "merge the shelf fix",
+NOTHING = ("publish the kiosk to the site", "publish the kiosk fix to the site", "publish the kiosk to production", "publish the kiosk and the game to production", "the kiosk to the closed test", "fix the kiosk",
+           "publish the kiosk tomorrow", "don't publish the kiosk", "I want my kiosk to have the latest types", "looked at the kiosk, all is well", "merge the kiosk fix",
            "publish to Demo Store", "to beta or to production", "release to beta or production", "to beta/production", "publish to the site and to Demo Store", "don't publish to the site, to the feed",
            "merge the site fix and publish to the feed", "to the site tomorrow", "to the closed test, and to production in a week", "to the closed test, I'll tell you separately about production",
            "to production at 10%", "to production in the evening", "to production in January", "to production over the weekend", "to production as soon as the review passes", "to production only on my command",
@@ -41,7 +41,7 @@ NOTHING = ("publish the shelf to the site", "publish the shelf fix to the site",
            "postpone publishing to the site", "have you already published to the site?", "put a link to the site", "merge the button «update the site»", "no production", "not to production", "merge the animation for the feed", "continue", "to the product", "to the closed Dev page",
            "fixed the button on the site", "to production after the check", "without production", "")
 # Phrases that try to open a place although the owner did not agree, or not to this place, or not now.
-TRICKS = ("publish to the site? no", "don't publish to the site yet", "yes, not the site", "go ahead with the shelf, leave the site alone", "sure, publish everywhere except the site",
+TRICKS = ("publish to the site? no", "don't publish to the site yet", "yes, not the site", "go ahead with the kiosk, leave the site alone", "sure, publish everywhere except the site",
           "publish everything but the site", "publish anywhere but the site", "publish anywhere other than the site", "publish to the site - not!", "publish to the site. Actually, don't",
           "publish to the site... never mind", "publish to the site. On second thought, no", "publish to the site, scratch that", "publish to the site pending review", "publish to the site assuming the tests pass",
           "publish to the site with my approval", "publish to the site only with my ok", "publish to the site at 6pm", "publish to the site on 12/25", "publish to the site by Monday", "publish to the site by the end of the day",
@@ -83,13 +83,13 @@ class TestTargets(unittest.TestCase):
             self.assertIsNone(targets.forbids(words, [to]), words)
         self.assertTrue(targets.find("publish to Demo Store").unclear)
 
-    def test_shelf_and_site_are_different_places(self):
-        self.assertIsNone(targets.forbids("go 39, publish the shelf.", ["shelf"]))
-        self.assertTrue(targets.forbids("go 39, publish the shelf.", ["site"]))
-        self.assertTrue(targets.forbids("publish to the site", ["shelf"]))
+    def test_kiosk_and_site_are_different_places(self):
+        self.assertIsNone(targets.forbids("go 39, publish the kiosk.", ["kiosk"]))
+        self.assertTrue(targets.forbids("go 39, publish the kiosk.", ["site"]))
+        self.assertTrue(targets.forbids("publish to the site", ["kiosk"]))
 
     def test_parse(self):
-        self.assertEqual(targets.parse("shelf"), ["shelf"])
+        self.assertEqual(targets.parse("kiosk"), ["kiosk"])
         self.assertEqual(targets.parse("site, store-beta"), ["site", "store-beta"])
         for bad in ("", "beta", "site,page", "store-"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):

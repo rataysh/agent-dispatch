@@ -1,4 +1,4 @@
-"""Made-up publishing places for the tests of the core: the site, the shelf, the feed and a store with tracks."""
+"""Made-up publishing places for the tests of the core: the site, the kiosk, the feed and a store with tracks."""
 import json
 import sys
 from pathlib import Path

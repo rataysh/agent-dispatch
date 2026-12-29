@@ -47,7 +47,7 @@ class TestInWork(MatterBase):
         self.assertIn("dispatch answer 1", said[0], "the number is open still: the dispatcher is told to record the words")
         waits, works = self.page()
         self.assertEqual((waits, works[self.second]), ([], [("1", WORDS["title"])]))
-        self.assertEqual(core.cmd_inbox(self.paths), ["Nothing is waiting for you.", f"In work already, not waiting: 1 \u2014 {self.second}"])
+        self.assertEqual(core.cmd_inbox(self.paths), ["Nothing is waiting for you.", f"In progress already, not waiting: 1 \u2014 {self.second}"])
 
     def test_an_open_question_comes_back_when_the_run_is_over_and_an_answered_one_does_not(self):
         matters.move(self.paths, "1", self.second)

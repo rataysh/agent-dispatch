@@ -18,6 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import problems
 import repos
 import trust
 import workshop
@@ -182,6 +183,33 @@ def free(sh, paths, path: Path) -> None:
         core.cmd_stop(sh, paths, run["run_id"])
 
 
+def unaccepted(run: dict) -> list[str]:
+    """What the folder has now and did not have before a run nobody accepted. The git history of the folder is not counted."""
+    if not run.get("plain") or run.get("role") == "research" or run.get("merged_at") or not Path(run["plain"]["snapshot"]).is_dir():
+        return []
+    try:
+        return [p for p in changes(Path(run["plain"]["snapshot"]), folder_of(run)) if p.split("/")[0] != ".git"]
+    except (Refused, OSError):
+        return []
+
+
+def left_note(run: dict, left: list[str]) -> str:
+    return left and (f"NOT ACCEPTED: the folder {folder_of(run)} differs from what it was before this run: {', '.join(left[:8])}{f' and {len(left) - 8} more' if len(left) > 8 else ''}. "
+                     f"Nobody checked these changes; `dispatch undo {run['run_id']}` takes them back") or ""
+
+
+def found(runs: list[dict], folder: Path) -> str:
+    """For the brief of the next agent: runs in this folder ended without being accepted. The earliest of them since the last accepted one tells it all."""
+    last, left = None, []
+    for run in reversed([r for r in runs if folder_of(r) and real(folder_of(r)) == real(folder) and r.get("role") != "research"]):
+        if run.get("merged_at"):
+            break
+        if now := unaccepted(run):
+            last, left = run, now
+    return left and (f"- **Unaccepted work is in the folder.** Run `{last['run_id']}` \"{last.get('title')}\" ended without being accepted, and since its start these have changed (the person's own edits may be "
+                     f"among them): {', '.join(left[:12])}{f' and {len(left) - 12} more' if len(left) > 12 else ''}. Find out what it is before you build or release anything from here; not needed — say so, do not remove it yourself.\n") or ""
+
+
 def accept(sh, paths, run: dict, no_checks: bool, approved: str | None) -> str:
     """`dispatch merge` of such a run: the work is already in the folder; the checks pass — it is accepted."""
     import dispatch_core as core
@@ -193,6 +221,9 @@ def accept(sh, paths, run: dict, no_checks: bool, approved: str | None) -> str:
         card = core.policy.card_from_main(sh, paths.hub, run["project"]) or {}
     except core.policy.Refused as e:
         raise core.DispatchError(f"not accepted: {e}")
+    if why := problems.of_folder(paths.state, folder_of(run), run["project"], core.stamp(run.get("started"))):
+        raise core.DispatchError(f"not accepted: {why}")
+    unnamed = problems.unnamed(paths.state, core.stamp(run.get("started")))
     checks, note = card.get("checks"), "not checked: the card has no checks"
     if not no_checks and not core.is_none(checks):
         code, out, err = sh.run(["/bin/sh", "-c", checks], cwd=folder_of(run), timeout=3600)
@@ -205,7 +236,7 @@ def accept(sh, paths, run: dict, no_checks: bool, approved: str | None) -> str:
         core.policy.use_approvals(run, "merge")
         run.pop("show_first", None)
         run.update(state="merged", merged_at=core.now_iso())
-    return f"in the folder {folder_of(run)}; {note}"
+    return f"in the folder {folder_of(run)}; {note}" + (f"; written since the start without a line `project: <name>`: {', '.join(unnamed)} — yours? Add it, with `{problems.FORM}`" if unnamed else "")
 
 
 def clone(path: Path, to: Path) -> None:

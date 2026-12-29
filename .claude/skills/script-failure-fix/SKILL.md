@@ -22,7 +22,7 @@ If unsure, look at the script source for 2 minutes; still unsure → treat it as
 
 ## Procedure
 
-1. **Record** the failure in `work/problems/<YYYY-MM-DD>-<role>-<short>.md` with a "Protection" line (the regression test). Write the command, script path, exit code, the last ~20 lines of output, and why it is the script's fault.
+1. **Record** the failure in `work/problems/<YYYY-MM-DD>-<role>-<short>.md` with a "Protection" line (the regression test) and `protection_state: open`, after the fix `done <test file>`. Write the command, script path, exit code, the last ~20 lines of output, and why it is the script's fault.
 
 2. **Delegate** to one fresh subagent: Claude `Agent`, `subagent_type: "general-purpose"`, `isolation: "worktree"` unless the script needs the main checkout. Pass `model: "opus"` explicitly, or `model: "sonnet"` when the bug is local and obvious (per CLAUDE.md). Give it this brief and nothing more, so it fixes the bug and doesn't wander:
    - the script path, the exact failing command and output from step 1;

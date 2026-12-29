@@ -7,6 +7,7 @@ A guard that fails denies the call of an agent or the dispatcher: a broken guard
 """
 from __future__ import annotations  # the file must load on an old Python to say that it is old
 
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ sys.path.insert(0, str(HUB / "tools" / "dispatch"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from shell_lines import (  # noqa: E402,F401  the guards take them from here
     ASSIGN, CUT, HEREDOC, PREFIXES, Quoted, REDIRECT, SHELLS, commands, linked, no_redirects, strip_heredocs)
+from touched import covers, operands, paths, touched, writes_to  # noqa: E402,F401
 import workshop  # noqa: E402  name and paths of the hub
 
 AGENT_ROLES = ("lead", "worker", "research")
@@ -53,16 +55,79 @@ def deny(hook: str, reason: str) -> None:
 
 
 PROTECTED = ("runs", "settings", "locks", "asks.json", "requests.json", "dispatcher.json", "validation",
-             "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json", "codex-wake.json")  # written only by dispatch
+             "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json", "codex-wake.json",
+             "cleanup.json", "kept", "own-work", "asks.lock", "requests.lock", "merge.lock", "watch.lock", "main-copy.lock",
+             "turns", "queue", "heat", "heavy", "machine.json", "machines", "assist", "helper.json", "helper-left.json")  # written only by dispatch
+PER_RUN = ("briefs", "status", "reports", "plans")  # <run>.md of another run is that agent's; other files there (a picture for a report) are anybody's
+MERGES = re.compile(r"merge(?:-.*)?\.lock")  # merge-<repository>.lock
+RUN_NAME = re.compile(r"[\w-]+-\d{4}-\d{6}")
 NOT_YOURS = ("do not write it: {} in the state folder is written only by dispatch itself (validation — by a verification subagent); "
              "an agent must not give itself consents, runs or a check")
+OF_ANOTHER = "do not write it: {} in the state folder belongs to another agent. Your own files there carry the name of your run; a folder of a shared name is free"
+
+
+def not_yours(part: str) -> str:
+    return (OF_ANOTHER if "/" in part and part.split("/")[0] not in PROTECTED else NOT_YOURS).format(part)
 
 
 def protected(path: Path, data: dict, env=None) -> str | None:
-    """'runs' — the path lies in a part of $UML_STATE that agents do not write. The verifier is a subagent: it has agent_id."""
+    """'runs' — the path lies in a part of $UML_STATE that agents do not write. The verifier is a subagent: it has agent_id.
+    A name with * may be any of them; '.' — the state folder itself."""
+    env = os.environ if env is None else env
     state = Path(os.path.realpath(state_dir(env)))
-    part = path.relative_to(state).parts[:1] if state in path.parents else ()
-    return part[0] if part and part[0] in PROTECTED and not (part[0] == "validation" and data.get("agent_id")) else None
+    if path == state:
+        return "."
+    part = path.relative_to(state).parts if state in path.parents else ()
+    if not part:
+        return None
+    hit = next((n for n in PROTECTED if fnmatch.fnmatchcase(n, part[0])), None) or (part[0] if MERGES.fullmatch(part[0]) else None)
+    if hit and not (hit == "validation" and data.get("agent_id")):
+        return hit
+    folder = next((n for n in PER_RUN if fnmatch.fnmatchcase(n, part[0])), None)
+    if folder and len(part) < 2:
+        return folder  # rm -rf status
+    if not folder:
+        return next((at_work(state, *part[:i + 1], env=env) for i, n in enumerate(part) if i and RUN_NAME.fullmatch(n) and at_work(state, *part[:i + 1], env=env)), None)
+    mine = env.get("UML_RUN") if folder != "briefs" else None  # its own brief is the task: not for the agent to change
+    return next((f"{folder}/{p.stem}.md" for p in (state / "runs").glob("*.json") if p.stem != mine and fnmatch.fnmatchcase(f"{p.stem}.md", part[1])), None) if folder else None
+
+
+def at_work(state: Path, *part: str, env) -> str | None:
+    """'media/web-1226-101010' — a folder named after another agent that works now; its own and its workers' are not."""
+    run = read_json(state / "runs" / f"{part[-1]}.json")
+    mine = env.get("UML_RUN")
+    if not mine or not isinstance(run, dict) or run.get("state") not in ("starting", "running") or mine in (part[-1], run.get("parent")):
+        return None
+    return f"{'/'.join(part)} (that agent works now)"
+
+
+def above_work(path: Path, env=None) -> str | None:
+    """The folder of a working agent that goes away together with this path."""
+    env = os.environ if env is None else env
+    state = Path(os.path.realpath(state_dir(env)))
+    if state not in path.parents or not env.get("UML_RUN"):
+        return None
+    for folder in state.glob("*/*"):
+        if RUN_NAME.fullmatch(folder.name) and covers(path, folder, deep=True) and (found := at_work(state, folder.parent.name, folder.name, env=env)):
+            return found
+    return None
+
+
+def taken_away(path: Path, env=None) -> bool:
+    """rm, mv of the state folder itself or of what holds it; the path may be a mask."""
+    return covers(path, state := Path(os.path.realpath(state_dir(env))), deep=True) and len(path.parts) <= len(state.parts)
+
+
+def closed_write(argv: list[str], cwd: Path, data: dict) -> str | None:
+    """The part of the state folder this command writes or takes away, though only dispatch does; "everything" — the whole of it."""
+    for path, gone in touched(argv, cwd):
+        if gone and taken_away(path):
+            return "everything"
+        if (part := protected(path, data)) and not (part in PER_RUN and os.path.basename(argv[0]) == "mkdir"):
+            return "everything" if part == "." else part
+        if gone and (os.path.basename(argv[0]) != "rm" or any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", a) for a in argv[1:])) and (part := above_work(path)):
+            return part
+    return None
 
 
 def failed(hook: str, data, why: str) -> None:
@@ -89,11 +154,16 @@ def require_python(version=sys.version_info) -> None:
     sys.exit(0)
 
 
+def as_bash(data):
+    """Monitor runs its command in the same shell as Bash: for the guards it is Bash."""
+    return {**data, "tool_name": "Bash"} if isinstance(data, dict) and data.get("tool_name") == "Monitor" else data
+
+
 def run_hook(hook: str, decide) -> int:
     """stdin JSON → decide(data) → reason to deny or None. Any error: failed()."""
     data = None
     try:
-        data = json.load(sys.stdin)
+        data = as_bash(json.load(sys.stdin))
         reason = decide(data) if isinstance(data, dict) else None
         if reason:
             deny(hook, reason)
@@ -141,60 +211,24 @@ def with_values(data: dict) -> dict:
     cmd = (data.get("tool_input") or {}).get("command")
     if not isinstance(cmd, str) or "$" not in cmd:
         return data
+    known = {}
     for name, val in SET.findall(cmd):
         if val[0] not in "'\"" and val.count("(") != val.count(")"):  # N=$(dispatch request …) is cut at the space: not a value
             continue
-        val = val.strip("'\"")
+        if val.startswith("$(mktemp"):  # one file, though the name is not known: $T stays $T
+            continue
+        if val[0] != "'":  # T=$S/try after S=/tmp/a
+            val = re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: known.get(m[1] or m[2], m[0]), val)
+        val = known[name] = val.strip("'\"")
         cmd = re.sub(r"\$(?:\{%s\}|%s(?!\w))" % (name, name), lambda _: val, cmd)
     return {**data, "tool_input": {**data["tool_input"], "command": cmd}}
 
 
-def bash_commands(data: dict) -> list[tuple[list[str], Path]]:
+def bash_commands(data: dict, scripts: bool = True) -> list[tuple[list[str], Path]]:
     if data.get("tool_name") != "Bash":
         return []
     cmd = (data.get("tool_input") or {}).get("command")
-    return commands(cmd, data.get("cwd") or os.getcwd()) if isinstance(cmd, str) else []
-
-
-WRITERS = ("tee", "sed", "rm", "mv", "cp", "ln", "install", "touch", "chmod", "truncate", "dd", "rsync", "mkdir")
-LAST_ONLY = ("cp", "ln", "install", "rsync")  # the last word is where they write
-
-
-def writes_to(argv: list[str]) -> list[str]:
-    """Paths a simple command writes: > file, and the arguments of WRITERS."""
-    out, args, name, skip = [], [], os.path.basename(argv[0]), False
-    into = False  # the folder is named by -t, the other words are what is taken
-    script = name == "sed"  # its first word is a script, unless -e or -f gave one
-    for i, word in enumerate(argv):
-        if skip:
-            skip = False
-            continue
-        m = None if isinstance(word, Quoted) else re.match(r"[^>]*?>{1,2}([&|]?)(.*)$", word, re.S)
-        if m:
-            if not (m[1] == "&" and re.fullmatch(r"\d+-?|-", m[2])):  # 2>&1 copies a stream, it is not a file
-                out.append(m[2] or (argv[i + 1] if i + 1 < len(argv) else ""))
-            skip = not m[2]
-        elif not i:  # the name of the command; `> file` alone has none
-            continue
-        elif name in ("cp", "mv", "ln", "install") and (t := re.fullmatch(r"(?:-[A-Za-z]*t|--target-directory)(?:=(.*))?", word)):
-            out.append(t[1] or (argv[i + 1] if i + 1 < len(argv) else ""))
-            skip, into = not t[1], True
-        elif name == "touch" and word in ("-r", "-t", "-d"):
-            skip = True
-        elif name == "sed" and re.fullmatch(r"-[A-Za-z]*[ef]|--expression|--file", word):
-            script, skip = False, True
-        elif not word.startswith("-"):
-            args.append(word)
-        elif name == "sed" and word.startswith(("-e", "-f", "--expression=", "--file=")):
-            script = False
-    if name == "dd":
-        return [p for p in out + [a[3:] for a in args if a.startswith("of=")] if p]
-    if name in WRITERS and (name != "sed" or any(re.match(r"-[A-Za-z]*i|--in-place", a) for a in argv[1:])):
-        args = [a for a in args if a]  # sed -i '' of macOS
-        if name == "chmod":  # the mode is not a path; `-w` is a mode too
-            args = [a for a in args if not re.fullmatch(r"[0-7]{3,4}|[ugoa]*[-+=][-+=ugoarwxXst,]*", a)]
-        out += (args if name == "mv" else []) if into else args[-1:] if name in LAST_ONLY else args[1:] if script else args
-    return [p for p in out if p]
+    return commands(cmd, data.get("cwd") or os.getcwd(), scripts) if isinstance(cmd, str) else []
 
 
 require_python()

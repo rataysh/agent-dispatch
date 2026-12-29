@@ -6,7 +6,7 @@ A plugin for **Claude Code** and **Codex**: one chat runs many others. You give 
 
 ## Who it is for
 
-People who already use Claude Code or Codex, want several tasks going at once, and do not want to watch several windows. It uses your ordinary subscription, no separate key; agents in parallel use it up faster, and the plugin does not limit that. Claude agents run on Opus unless you name another model.
+People who want several tasks going at once and do not want to watch several windows. If you already use Claude Code or Codex, it is quick; if not, [the step-by-step](#first-start-step-by-step) takes you there. It uses your paid Claude subscription (Pro or higher; the free plan has no Claude Code) or your Codex one, no separate key; agents in parallel use it up faster, and the plugin does not limit that. Claude agents run on Opus unless you name another model.
 
 ## Install
 
@@ -40,14 +40,23 @@ Or give the link to your agent: "Install this: https://github.com/rataysh/agent-
 
 ## First start, step by step
 
-For a Mac on which nothing is set up yet. Go to the next step only when the check is right.
+For a Mac on which nothing is set up yet. You need macOS 13 or newer (15 for Homebrew), an administrator's password, a paid Claude plan and at least 25 GB free: agents do not start with less than 15. Set aside about an hour, mostly waiting. Go to the next step only when the check is right.
+
+**Know this before you begin.** Agents run commands and change files as you, without asking. They can open everything you can, files with passwords included. The guards catch accidents, not a determined attack. So begin with a folder you can lose, and do not stay logged in to servers agents do not need. All the details: [Safety](#safety).
 
 1. **Terminal.** Press Cmd+Space, type `Terminal`, press Enter. Commands are pasted there one at a time, each with Enter.
-2. **Apple's tools** (git and a compiler): `xcode-select --install`, agree in the window and wait for its end.
+2. **Apple's tools** (git and a compiler): `xcode-select --install`. A window opens, perhaps behind the others: agree and wait until it says it is done, often 10–20 minutes. "Already installed" is fine too.
 3. **Python and Rust**, one of two ways:
-   - [Homebrew](https://brew.sh), a common installer of programs: do what its page says, also the lines "Next steps" it prints at the end. Then `brew install python rust`.
-   - Without it: Python from [python.org](https://www.python.org/downloads/), Rust from [rustup.rs](https://rustup.rs).
-4. **Claude Code:** install it [as its page says](https://code.claude.com/docs/en/setup), type `claude`, sign in with your subscription, leave with `/exit`.
+   - On a Mac with an Apple chip (Apple menu → About This Mac) and macOS 15 or newer: [Homebrew](https://brew.sh), a common installer of programs. Paste the command from its page. It asks for your Mac's password: nothing shows while you type, that is normal; press Enter, and once more when it says so. At the end it prints "Next steps" with a few commands: paste those too, or `brew` will not be found. Then `brew install python rust`.
+   - On any other Mac, or without Homebrew: Python from [python.org](https://www.python.org/downloads/), open the downloaded file and click through. Rust: paste the command from [rustup.rs](https://rustup.rs) and press Enter when it offers the standard installation.
+4. **Claude Code:** paste the macOS command from [its page](https://code.claude.com/docs/en/setup). It may show nothing while it downloads: wait until it says it is installed. Open a new terminal window and type `claude`. "command not found"? Paste these two lines, then type `claude` again:
+
+   ```bash
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+   source ~/.zshrc
+   ```
+
+   Sign in with your Claude account in the browser window that opens. If it asks whether you trust the folder, say yes. Leave with `/exit`.
 5. **Close the terminal window and open a new one**: the old one does not see new programs. Check:
 
    | Type | It should say |
@@ -58,12 +67,12 @@ For a Mac on which nothing is set up yet. Go to the next step only when the chec
    | `cc --version` | a version, not an error |
    | `claude --version` | 2.1.329 or newer; older — `claude update` |
 
-6. **The plugin.** Read [Safety](#safety) first: agents work with your rights and do not ask. Then the two commands for Claude Code from [Install](#install). Check: `claude plugin list` shows agent-dispatch, enabled.
+6. **The plugin.** Paste the two commands for Claude Code from [Install](#install), one at a time. Check: `claude plugin list` shows agent-dispatch, enabled.
 7. **A folder to try on**, not your real work: `mkdir ~/agent-try && cd ~/agent-try && claude`, answer that you trust the folder, `/exit`.
-8. **The dispatcher.** `cd ~ && claude`, then type `/agent-dispatch:dispatch`. It answers with the link of your board; open it in a browser. If Claude Code asks whether it may run a command that ends in `tools/dispatch/dispatch`, that is the plugin's own command.
-9. **A first task.** Write "connect ~/agent-try, there are no tests", then "in agent-try, write a file hello.txt with a short poem". The first start takes up to a minute more. Check: the task is on the board under "In work", and at the end hello.txt is in the folder: `open ~/agent-try`.
+8. **The dispatcher.** `cd ~ && claude`. It asks whether you trust your home folder, each time anew: say yes. Type `/agent-dispatch:dispatch`. It answers with the link of your board; open it in a browser. If it asks to run a command that ends in `tools/dispatch/dispatch`, say yes: that is the plugin's own. "Unknown command"? Type `/exit`, then `claude` again.
+9. **A first task.** In the same chat send "connect ~/agent-try, there are no tests" and wait for the answer; a remark that there is no check is fine. Then send "in agent-try, write a file hello.txt with a short poem". Allow a few minutes: the first time a small program is built too. Leave this window open and the Mac awake: the chat wakes up by itself when the agent is done. Check: the task is on the board under "In progress", and at the end hello.txt is in the folder. To see it, open a second terminal window and type `open ~/agent-try`.
 
-It works? Connect a real project. Something is not as written here? Give the dispatcher, or any Claude chat, the words of the error.
+It works? Go on from point 2 of [First run](#first-run) with a real project. Stuck anywhere after step 4? Type `claude` and write: "Install this: https://github.com/rataysh/agent-dispatch". It checks what is missing and goes on with you.
 
 ## First run
 
@@ -96,33 +105,51 @@ If you ask to connect a repository as your own, finished work goes straight into
 
 **Claude Code or Codex as the dispatcher.** Claude Code is the main way: the chat wakes up by itself when an agent finishes or asks. In Codex it wakes up too, while the chat is open: a small watcher of the plugin puts a short message into it (`codex queue`; an old Codex does not have it: update). It starts by itself once you have approved the plugin's hooks (`/hooks`), otherwise with the first command you let out of the sandbox. If it does not run, the dispatcher says so; then ask "what is new?".
 
-**Limits of `connect`.** An ordinary folder: up to 200,000 files and folders, and 5 GiB must stay free on the disk after its snapshot. No agent at all starts with less than 15 GB free or on a computer that is overloaded. A project's short name has Latin letters, digits and dashes: for a folder named otherwise say one, "connect that folder, name it my-site" (`--name my-site`). The name `hub` is taken by the tool itself: a folder called so needs another name too. Git must know the main branch of `origin`; if it does not, run `git remote set-head origin --auto` in that repository.
+**Limits of `connect`.** An ordinary folder: up to 200,000 files and folders, and 5 GiB must stay free on the disk after its snapshot. With less than 15 GB free, or on a computer that is overloaded or hot, an agent does not start at once: it waits in a queue and starts by itself. A project's short name has Latin letters, digits and dashes: for a folder named otherwise say one, "connect that folder, name it my-site" (`--name my-site`). The name `hub` is taken by the tool itself: a folder called so needs another name too. Git must know the main branch of `origin`; if it does not, run `git remote set-head origin --auto` in that repository.
 
 To look at an agent's screen, ask the dispatcher for the command; leave the screen with Ctrl-].
 
+**A second Mac.** One dispatcher, two computers: the main Mac has the chat and the board, the second one takes agents when the first is busy. Tell the dispatcher "I want a second Mac to help", or "I want to move to another Mac": it goes through [the guide](core/tools/dispatch/MACHINES.md) with you. New, tried so far only inside one computer.
+
 ## Switch off, update, remove
 
-**Off and on:** `/agent-dispatch:off` and `/agent-dispatch:on` (Codex: `$agent-dispatch:off`, `$agent-dispatch:on`), or ask the dispatcher. Off, every chat works as if nothing were installed, at once, open chats included. Nothing new starts, connects, merges or is brought back, and nothing is sent to agents, your answers included. A start or a message that has already begun is finished first, and the agent is named in the reply; if that takes longer than 40 seconds, the reply says to look at the status a little later. Agents that work at that moment finish and wait; a merge whose checks are running stops before it sends anything, a sending that has begun ends. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
+**Off and on:** type `/agent-dispatch:off` in any chat (Codex: `$agent-dispatch:off`), or ask the dispatcher. Nothing new starts, agents at work finish what they are doing and wait, nothing is deleted. `/agent-dispatch:on` (`$agent-dispatch:on`) brings it back.
+
+In detail: off, every chat works as if nothing were installed, at once, open chats included. Nothing new starts, connects, merges or is brought back, and nothing is sent to agents, your answers included. A start or a message that has already begun is finished first, and the agent is named in the reply; if that takes longer than 40 seconds, the reply says to look at the status a little later. Agents that work at that moment finish and wait; a merge whose checks are running stops before it sends anything, a sending that has begun ends. Nothing is deleted. `claude plugin disable agent-dispatch` also works, but an open chat notices it only after `/reload-plugins`.
 
 **Update:** agents that are working keep the version they started with. What is new: CHANGELOG.md.
 
+Claude Code:
+
 ```bash
 claude plugin marketplace update agent-dispatch && claude plugin update agent-dispatch@agent-dispatch
+```
+
+Codex:
+
+```bash
 codex plugin marketplace upgrade agent-dispatch && codex plugin add agent-dispatch@agent-dispatch
 ```
 
 **Remove:** first ask the dispatcher what is running and to stop it, then:
 
+Claude Code:
+
 ```bash
 claude plugin uninstall agent-dispatch@agent-dispatch && claude plugin marketplace remove agent-dispatch
+```
+
+Codex:
+
+```bash
 codex plugin remove agent-dispatch@agent-dispatch && codex plugin marketplace remove agent-dispatch
 ```
 
-Your folders stay. Delete them if you do not need them:
+Your folders stay, and it is safe to leave them. One is hidden (its path has a name that begins with a dot); to see it in Finder, type `open ~/.local/state/agent-dispatch-plugin`. Delete them only if you do not need them:
 
 | Folder | What is in it |
 | --- | --- |
-| `~/agent-dispatch` | yours: the list of projects, rules, backlog, projects' cards. If something was already at that place on the first run, it is not touched and yours is `~/agent-dispatch-personal`. The exact path is the line `home` in `~/.local/state/agent-dispatch-plugin/core/engine.json`: look there before you delete |
+| `~/agent-dispatch` | yours: the list of projects, rules, backlog, projects' cards. If something was already at that place on the first run, it is not touched and yours is `~/agent-dispatch-personal`. To see which it is before you delete: `grep '"home"' ~/.local/state/agent-dispatch-plugin/core/engine.json` |
 | `~/.local/state/agent-dispatch-plugin` | tasks, your answers, reports, snapshots of ordinary folders and what "bring it back" took away, a working copy of the tool |
 | `~/agent-copies/agent-dispatch-plugin` | the copies agents work in. Look for work that is not sent yet before deleting |
 
@@ -133,14 +160,14 @@ A new installation finds your folder by the record in `~/.local/state/agent-disp
 ## Safety
 
 - **Agents have your rights.** A Claude agent runs commands, writes files and reads the web without asking and without a sandbox. Everything you can open, it can open, `~/.ssh` included. In an ordinary folder it changes your real files; the snapshot is of that folder only. A Codex agent works in the sandbox of Codex and never asks for more. Gemini (Antigravity) only does research: it reads a disposable copy in its sandbox and writes one report. Hooks and settings a project brings in its own `.claude` may work in its agents too.
-- **The guards catch mistakes, not intent.** They read the command or the edit before it runs, and see what is written there, not what a script does inside. They stop the dispatcher and Claude agents from force-pushing, skipping git hooks and writing keys into files with the editing tools, and agents from editing files outside the task. The dispatcher's chat does not edit your projects with its editing tools, ordinary folders included: a lead does, after a snapshot. It also does not work instead of an agent while you wait: after two looks of its own for one message (a file of a project, the web, a script) the next is refused, and it hands the task over. In Codex the dispatcher's guards see commands only, not edits of files, and only if you approved the hooks. An agent talked into it by a malicious page can get around them. The real border is on the server: protect the main branch there.
-  - *Opened:* a command inside another one is judged as if it were written directly: `sh -c`, `eval`, `$(…)`, `npx`, `npx -c`, `npm exec` and the same of `pnpm`, `yarn`, `bun`, `find -exec`, `xargs`, `script`, `parallel`, `git rebase -x`, `cross-env`, `dotenv` and a few more ([the list](core/.claude/hooks/wrappers.py)).
-  - *Not seen by any guard:* what a file runs (a script, a Makefile, a package.json script, a git alias); code of another language (in `python3 -c` and `node -e` only a command written there as it is, `os.system("git push")`, is seen, not one put together); a line handed over through a pipe (`echo '…' | sh`), `ssh`, `su -c`, `watch`, `flock`, `trap`, `env -S`; a launcher that is not on the list, unless its command stands after `--` (`npx some-launcher git push`); a name put together while the command runs. A few requests inside such code are looked for only if a project describes them.
+- **The guards catch mistakes, not intent.** They read the command or the edit before it runs, and see what is written there; they do not run it, and a script of your project is not opened. They stop the dispatcher and Claude agents from force-pushing, skipping git hooks and writing keys into files with the editing tools, and agents from editing files outside the task and from changing the records of the dispatcher and the briefs, statuses, reports and plans of other agents, or a folder named after an agent that works now. The rest of the state folder is shared: agents leave each other pictures and drafts there, and one agent can delete them. A Claude researcher is refused the briefs, reports and chats of other agents and the dispatcher's records, except what its task names; on a Mac the recorded chats are closed to it by the system too, whatever script it runs; a lead and a worker can read them. A Claude researcher is also refused `curl` and `wget` to outside sites: it has a [command](core/tools/fetch/README.md) that reads robots.txt first; a request inside its own script, or a browser it opens on an outside page, is not seen. The dispatcher's chat does not edit your projects with its editing tools, ordinary folders included: a lead does, after a snapshot. It also does not work instead of an agent while you wait: after two looks of its own for one message (a file of a project, the web, a script) the next is refused, and it hands the task over. In Codex the dispatcher's guards see commands only, not edits of files, and only if you approved the hooks. An agent talked into it by a malicious page can get around them. The real border is on the server: protect the main branch there.
+  - *Opened:* a command inside another one is judged as if it were written directly: `sh -c`, `eval`, `$(…)`, `npx`, `npx -c`, `npm exec` and the same of `pnpm`, `yarn`, `bun`, `find -exec`, `xargs`, `script`, `parallel`, `git rebase -x`, `uv run`, `uvx`, `poetry run`, `pipenv run`, `cross-env`, `dotenv` and a few more ([the list](core/.claude/hooks/wrappers.py)). The same for code: `python3 -c`, `node -e`, a program given as a heredoc, and a script (Python, node, shell) that the same command has just written or that lies in a temporary folder outside a repository. What the code starts, writes, deletes and, for a researcher, reads is worked out from its text: also from pieces, a name given several times, a loop over a list, a function of its own. The commands of Monitor are judged like those of Bash.
+  - *Not seen by any guard:* what a file of a project runs (a script, a Makefile, a package.json script, a git alias); code of other languages (`perl -e`, `ruby -e`), and in Python and node what is known only while it runs: a command read from a file, an answer of a server, a list filled by `append`, a value kept in an object (`self.cmd`), a command started through `asyncio`, a module it imports; in node also a loop, a function, a list kept under a name, a variable given its value later; a line handed over through a pipe (`echo '…' | sh`), `ssh`, `su -c`, `watch`, `flock`, `trap`, `env -S`; a launcher that is not on the list, unless its command stands after `--` (`npx some-launcher git push`); a name put together while the command runs. A few requests inside such code are looked for only if a project describes them.
 - **Publishing: a guard against an agent's accident, not a security border.** It reads the text of the command. The real protection is not to be logged in on this computer to npm and to servers the agents do not need: what your computer can publish, an agent can too.
   - *Stopped* for the dispatcher and Claude agents: a command of `npm`, `pnpm`, `yarn`, `bun` or `npx` (also through `corepack`) with "publish", "deploy" or "release" in it, inside a script's name too (`npm run deploy:test`, `npm run build:release`) and inside the commands listed above as opened, and `deprecate` and changes of `dist-tag`; deploys by `vercel`, `netlify`, `firebase`, `wrangler`. If it is not clear what the command runs, it is stopped as well.
   - *Goes through* even with such a word: reading and installing packages, tests, linters and a release build (`npm run build -- --release`), `npm publish --dry-run`. A harmless command is sometimes stopped: the refusal says why, and you can run it yourself.
   - *Not recognised at all:* a script of your own (`./ship.sh`, `make deploy`, `python3 deploy.py`), a package.json script with another name, even if it publishes inside (`npm run build`, tests, your project's checks), a direct request to a server (`curl`), a name put together while the command runs, `vercel` without `--prod` or `deploy` behind a launcher that is not on the list (`npx some-launcher vercel`), other tools (`npx gh-pages`, `cargo publish`, `twine upload`, `docker push`, `gh release create` in the dispatcher's chat), a server that publishes on every push. A Codex agent has no such guard, only its sandbox.
-- **Sending code:** in a project you connected and in an ordinary folder a Claude agent is refused `git push`; the work leaves by `dispatch merge`. (In [the second way](#the-second-way-a-copy-of-this-repository) an agent on the workshop's own projects can push its branch, without the search below.) Before that every commit is searched for keys of known kinds, messages included; a binary file is judged by its name only, and a key of an unknown kind is not noticed. In an ordinary folder there is no merge and no such search, and a push from there is refused to agents too. The dispatcher's chat may push when you ask it, without that search.
+- **Sending code:** in a project you connected and in an ordinary folder a Claude agent is refused `git push`; the work leaves by `dispatch merge`. (In [the second way](#the-second-way-a-copy-of-this-repository) an agent on the workshop's own projects can push its branch, without the search below.) Before that every commit is searched for keys of known kinds, messages included; a binary file is judged by its name only, and a key of an unknown kind is not noticed. In an ordinary folder there is no merge and no such search, and a push from there is refused to agents too, except to a trial server in the temporary folder. The dispatcher's chat may push when you ask it, without that search.
 - **Other chats:** the plugin's hook starts in every chat, and leaves at once unless the chat is the dispatcher. It gets the whole event from the program, your message and the folder's path included, and stores nothing. A message with the word "dispatch" in it is also checked by a local script: is it an appointment. Besides the command, a message that is only "you are the dispatcher" or begins with `/dispatch` appoints the chat.
 - **What runs on your computer:** the project's own checks at `merge`, outside any sandbox. They include tests the agent has just written, so at this step the code of a Codex agent leaves its sandbox too. For the dispatcher's chat, a watcher that waits for agents (in Claude Code for up to 7 days at a time, in Codex while the chat is the dispatcher) and clears the copies and terminals of finished tasks. The terminal holder, built on your computer from [its sources](core/tools/agent-term/README.md): no server, no network port.
 - **The live page:** while there is a dispatcher, a small local server shows it: from it one can only look and take off a card that no agent waits for, port 8377 or the next free one, only to this computer, only by a link with a long secret. Opened for a phone it answers in the home network too, over plain http: whoever controls that network could read it, so not in a café. As an artifact a copy of it, with the texts of your tasks, lies on claude.ai, private until you share it, and stays there until you delete it. Through Tailscale it stays on this computer only: `dispatch page --mode tailscale` lets in the one name of this computer in your private network, over https and only with your login, and refuses while something there is unsafe, such as Funnel or a page you have not declared (`--also /notes=8500` declares one). In the Tailscale console allow the phone only port 443 of this computer: by default your devices reach every port of each other. `dispatch page --mode local` closes both ways to a phone. `dispatch page --off` switches it off, `--new-link` replaces the link.

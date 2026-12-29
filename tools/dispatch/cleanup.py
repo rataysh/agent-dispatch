@@ -156,7 +156,7 @@ def closed_runs(paths, snap: dict, now: float, quiet: float = QUIET_SEC) -> list
     out = []
     for run in core.load_runs(paths):
         where = Path(run.get("worktree") or "/nonexistent")
-        if run.get("main_copy") or not where.is_dir():
+        if run.get("machine") or run.get("main_copy") or not where.is_dir():  # a helper cleans up its own
             continue
         if rules.run_on(rules.Worktree(where))[1]:
             continue

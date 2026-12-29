@@ -8,7 +8,8 @@ import dispatch_core as core
 import live_page
 import speech
 
-LIMITS = {"title": 90, "why": 200, "about": 320, "link": 500, "advice": 200, "answer": 300}
+LIMITS = {"title": 90, "why": 200, "about": 320, "link": 500, "link name": 40, "advice": 200, "answer": 300}
+LINKS = 8
 FOR_AGENTS = re.compile(r"`|\b[a-z][\w-]*-\d{4}-\d{6}\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{9,40}\b|(?<!\S)(?:~|/Users|/home|/tmp|/private)/")
 
 
@@ -16,9 +17,29 @@ def one_line(name: str, text: str, most: int) -> str:
     text = " ".join(text.split())
     if len(text) > most:
         raise core.DispatchError(f"{name}: {len(text)} characters, {most} at most — the person reads it on a phone")
-    if name not in ("--link", "--answer", "--about") and (odd := FOR_AGENTS.search(text)):  # in --about a command may be the very step
+    if name not in ("--link", "--answer", "--about") and (odd := FOR_AGENTS.search(live_page.URL.sub("", text))):  # in --about a command may be the very step
         raise core.DispatchError(f"{name}: \"{odd[0].strip()}\" says nothing to the person: no names of runs, codes of commits, commands or full paths (a command the person is to run goes into --about)")
     return text
+
+
+def links(given: str | list[str]) -> list[dict]:
+    """--link "<name> <address>", as many as there are things to open; a name may be left out only when there is one. An empty one takes the links off."""
+    out = []
+    for text in [given] if isinstance(given, str) else given:
+        name, _, url = " ".join(text.split()).rpartition(" ")
+        if not url:
+            continue
+        if live_page.addresses(url) != [url]:
+            raise core.DispatchError("--link: a whole address, http:// or https:// and before it, if you like, a short name: --link \"Snake https://game.example/\"")
+        out.append({"name": one_line("--link, the name", name.rstrip(" :-–—"), LIMITS["link name"]), "url": one_line("--link", url, LIMITS["link"])})
+    if len(out) > LINKS:
+        raise core.DispatchError(f"--link: {len(out)} links, {LINKS} at most — more belong on a page of their own")
+    if len(out) > 1 and not all(it["name"] for it in out):
+        raise core.DispatchError("--link: several links, and one has no name: the person must see which is which, --link \"Snake https://game.example/\" --link \"Tetris https://game.example/\"")
+    for part in ("name", "url"):
+        if len({it[part] for it in out}) < len(out):
+            raise core.DispatchError(f"--link: two links with the same {'name' if part == 'name' else 'address'}")
+    return out
 
 
 def moment(text: str) -> float:
@@ -35,8 +56,8 @@ def said_in(card: dict) -> set[str]:
 
 def same(one: dict, two: dict) -> bool:
     """Surely one thing: one report or one page to rate, or a title with all the words of the other."""
-    links = [it["link"].partition("#")[0].rstrip("/") for it in (one, two)]
-    if links[0] and links[0] == links[1] and {one["kind"], two["kind"]} <= {"read", "rate"}:
+    where = [{x["url"].partition("#")[0].rstrip("/") for x in it["links"]} for it in (one, two)]
+    if where[0] and where[0] == where[1] and {one["kind"], two["kind"]} <= {"read", "rate"}:
         return True
     a, b = said_in(one), said_in(two)
     return min(len(a), len(b)) >= 3 and (a <= b or b <= a) or bool(a) and a == b
@@ -75,7 +96,7 @@ def require_whole(new: dict, asked: dict | None) -> None:
     if found := idle(new):
         raise core.DispatchError(f"\"{found}\": then it does not wait for the person. Answered already — `dispatch answer <number> \"<their words>\"`; an agent does it — "
                                  "`dispatch note <card> --in-work <run>`; it will be needed later — drop the card and put a new one, with the step, when its time comes")
-    if kind in ("read", "rate") and not new.get("link"):
+    if kind in ("read", "rate") and not new.get("links"):
         raise core.DispatchError(f"--link is needed: where is what the person is to {kind}")
     if asked and kind == "read":
         raise core.DispatchError("an agent waits for an answer to this number, and a report needs none: answer the agent yourself (`dispatch answer` or `send`), "

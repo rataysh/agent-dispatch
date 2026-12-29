@@ -218,6 +218,14 @@ def in_scope(rel: str, scope: list[str], always=ALWAYS_WRITABLE) -> bool:
     return any(s == "." or rel == s or rel.startswith(s + "/") for s in (*scope, *always))
 
 
+def is_new(rel: str, fresh: dict | None) -> bool:
+    """A run that makes a new project (`new_in` of its record): the path lies in a folder of projects that was not there at the start."""
+    if not isinstance(fresh, dict) or not rel.startswith(str(fresh.get("in")) + "/"):
+        return False
+    name, _, rest = rel[len(fresh["in"]) + 1:].partition("/")
+    return bool(name) and name not in (".", "..") and name.casefold() not in {str(k).casefold() for k in fresh.get("known") or []}
+
+
 def always_writable(home=None) -> tuple[str, ...]:
     """The problem journal: a project from another repository (repos.Home) has its own; a record in the workshop's copy would be lost.
     For a guest — in the state folder: the journal does not go into someone else's repository."""

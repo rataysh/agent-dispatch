@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 import dispatch_core as core
+import machine
 
 FOLDER = "page"
 KINDS = ("decide", "do", "rate", "read")  # the order on the page: what holds the work comes first
@@ -23,7 +24,25 @@ READ_DAYS = 7  # nothing waits for a report: unread, it leaves by itself
 BACK_SEC = 600  # so long the page offers to bring a closed card back
 ENGLISH = Path(__file__).resolve().parent / "page_en.json"
 PAGE = ENGLISH.with_name("page.html")
-URL = re.compile(r"https?://[^\s<>\"«»]+[^\s<>\"«».,;:!?)\]]")
+URL = re.compile(r"https?://[^\s<>\"«»“„]+", re.I)
+AFTER = ".,;:!?…'’”*`(["  # a text goes on with these, an address does not end with them
+
+
+def addresses(text: str) -> list[str]:
+    """Every web address in a text, without a bracket or a full stop that only stands after it. page.html (`whole`) makes links by the same rule."""
+    out = []
+    for m in URL.finditer(text or ""):
+        opened, end = [], 0
+        for sign in m[0]:
+            if sign in "([":
+                opened.append(sign)
+            if sign in ")]" and (opened.pop() if opened else "") != {")": "(", "]": "["}[sign]:
+                break
+            end += 1
+        address = m[0][:end].rstrip(AFTER)
+        if address.partition("://")[2]:
+            out.append(address)
+    return out
 
 
 def folder(paths) -> Path:
@@ -35,20 +54,25 @@ def folder(paths) -> Path:
 
 
 def words(paths) -> dict:
-    """{"notes": {<number, run or name>: {kind, title, why, about, link, advice, answer, until, added, touched, free}}, "next": [...], "next_at": seconds,
-    "closed": [{key, at, note}] — by a press on the page}."""
+    """{"notes": {<number, run or name>: {kind, title, why, about, links: [{name, url}], advice, answer, until, added, touched, free}}, "next": [...], "next_at": seconds,
+    "closed": [{key, at, note}] — by a press on the page, "answered": [{key, at, title, words, note}] — by a message of the person, no outcome yet (replies.py)}."""
     data = core.read_json(folder(paths) / "words.json", None)
     data = data if isinstance(data, dict) else {}
-    notes, steps, closed = (v if isinstance(v := data.get(k), t) else t() for k, t in (("notes", dict), ("next", list), ("closed", list)))
+    notes, steps, closed, answered = (v if isinstance(v := data.get(k), t) else t() for k, t in (("notes", dict), ("next", list), ("closed", list), ("answered", list)))
     return {"notes": {k: whole for k, v in notes.items() if (whole := sound(v))}, "next": [x for x in steps if isinstance(x, str)], "next_at": data.get("next_at"),
-            "closed": [{**c, "note": whole} for c in closed if isinstance(c, dict) and isinstance(c.get("key"), str) and isinstance(c.get("at"), (int, float)) and (whole := sound(c.get("note")))]}
+            "closed": [{**c, "note": whole} for c in closed if isinstance(c, dict) and isinstance(c.get("key"), str) and isinstance(c.get("at"), (int, float)) and (whole := sound(c.get("note")))],
+            "answered": [{**{k: a[k] for k in ("key", "at", "title", "words")}, **({"note": whole} if (whole := sound(a.get("note"))) else {})} for a in answered
+                         if isinstance(a, dict) and all(isinstance(a.get(k), str) for k in ("key", "title", "words")) and isinstance(a.get("at"), (int, float))]}
 
 
 def sound(note) -> dict | None:
     """A note without its damaged fields; one without a title is nothing to show: a broken file stops neither the page nor the watcher."""
     if not isinstance(note, dict) or not isinstance(note.get("title"), str):
         return None
-    return {k: v for k, v in note.items() if isinstance(v, (int, float) if k in ("until", "added", "touched") else bool if k in ("free", "separate") else str)}
+    links = note.get("links") if isinstance(note.get("links"), list) else [{"name": "", "url": note.get("link")}]  # one link, as it was before 0.6.3
+    links = [{"name": x["name"], "url": x["url"]} for x in links if isinstance(x, dict) and isinstance(x.get("name"), str) and isinstance(x.get("url"), str) and x["url"]]
+    return {**{k: v for k, v in note.items() if k not in ("link", "links") and isinstance(v, (int, float) if k in ("until", "added", "touched") else bool if k in ("free", "separate") else str)},
+            **({"links": links} if links else {})}
 
 
 def labels(paths) -> dict:
@@ -67,12 +91,19 @@ def question(it: dict, note: dict | None = None) -> dict:
     """An open question for the page: the dispatcher's words, otherwise the agent's own."""
     note = note or {}
     what = it["what"].split(" · ")[0]
-    link = URL.search(it["what"])
+    found = list(dict.fromkeys(addresses(it.get("raw") or it["what"])))  # the whole line of the agent, its options and advice too
+    alone = [{"name": "", "url": found[0]}] if len(found) == 1 else []  # several stay in the texts, each is a link there
+    bare = re.sub(r"\(\s*\)|\[\s*\]", "", what.replace(found[0], "")) if alone else what
     kind = note["kind"] if note.get("kind") in KINDS and note["kind"] != "read" else "do" if it["kind"] == "do" else "decide"
     out = {"id": str(it["n"]), "n": it["n"], "project": it.get("project") or "", **looks(note, kind), "press": False,
-           "title": note.get("title") or plain(URL.sub("", what)) or plain(what), "link": note.get("link") or (link[0] if link else "")}
+           "title": note.get("title") or plain(bare) or plain(what), **linked(note.get("links") or alone)}
     answer = note.get("answer", "go" if it["kind"] == "decide" and it.get("go") else "")  # an empty one of the dispatcher: there is nothing to recommend
     return {**out, "advice": note.get("advice") or ("" if "answer" in note else it.get("go") or ""), **copied(heading(out), answer)}
+
+
+def linked(links: list[dict]) -> dict:
+    """`link`, the first one, is for another board of the person that reads `dispatch page --json`."""
+    return {"link": links[0]["url"] if links else "", "links": links}
 
 
 def looks(note: dict, kind: str) -> dict:
@@ -99,11 +130,12 @@ def copied(head: str, answer: str) -> dict:
     return {"copy": f"{head} {answer}", "whole": bool(answer)}
 
 
-def open_questions(paths) -> list[dict]:
-    """The open ones; one the lead has already withdrawn in its status is not shown even before the list is compared again."""
+def open_questions(paths, every: bool = False) -> list[dict]:
+    """The open ones for the person, `every` — those for the dispatcher too; one the lead has already withdrawn in its status is not shown even before the list is compared again."""
+    import asks
     out = []
     for it in core.load_asks(paths)["items"]:
-        if it["status"] == "open" and not ((paths.status / f"{it['run']}.md").is_file() and core.read_status(paths, it["run"]).get("needs_owner") != it["raw"]):
+        if it["status"] == "open" and (every or not asks.for_dispatcher(it)) and not ((paths.status / f"{it['run']}.md").is_file() and core.read_status(paths, it["run"]).get("needs_owner") != it["raw"]):
             out.append(it)
     return out
 
@@ -111,12 +143,12 @@ def open_questions(paths) -> list[dict]:
 def own(key: str, note: dict) -> dict:
     """An item of the dispatcher, no agent waits for it."""
     kind = kind_of(note)
-    return {"id": key, "n": None, "project": "", **looks(note, kind), "title": note["title"], "link": note.get("link", ""), "advice": note.get("advice", ""),
+    return {"id": key, "n": None, "project": "", **looks(note, kind), "title": note["title"], **linked(note.get("links") or []), "advice": note.get("advice", ""),
             "press": kind in PRESSED, **copied(heading(note), note.get("answer") or "")}
 
 
 def waiting(paths, notes: dict, now: float, snap: dict | None = None) -> list[dict]:
-    """Only what needs the person: a matter some run already does is under "In work" (matters.py)."""
+    """Only what needs the person: a matter some run already does is under "In progress" (matters.py)."""
     import matters
     busy = matters.in_work(paths, snap)
     cards = [question(it, notes.get(str(it["n"]))) for it in open_questions(paths) if str(it["n"]) not in busy]
@@ -149,16 +181,27 @@ def working(paths, snap: dict | None, notes: dict) -> list[dict]:
         if rests and (said == "done" or said != "active" and not core.is_none(st.get("needs_owner"))):
             continue
         agent = core.settled_state(paths, run, snap)[0] if snap else "?"
-        how = "unknown" if snap is None else "rests" if rests and said == "idle" and agent != "no terminal" else "works" if agent in ("working", "started") else "stopped"
+        how = "unknown" if snap is None else "stopped" if core.ended(run, snap) else "rests" if rests and said == "idle" and agent != "no terminal" else "works" if agent in ("working", "started") else "stopped"
         since = None
         with contextlib.suppress(ValueError, TypeError):
             since = dt.datetime.fromisoformat(run.get("started")).timestamp()
-        out.append({"id": run["run_id"], "project": run["project"], "title": note.get("title") or run["title"], "about": note.get("about", ""), "since": since, "how": how,
+        out.append({"id": run["run_id"], "project": run["project"] + (f" · {run['machine']}" if run.get("machine") else ""), "title": note.get("title") or run["title"], "about": note.get("about", ""), "since": since, "how": how,
                     "matters": matters.shown(paths, run)})
     return out
 
 
+def computer(paths, notes: dict, now: float) -> dict:
+    """The line about the computer: load, heat, what heavy work runs, who waits for what. A task is named by its title, as everywhere on the page."""
+    import starts
+    it = machine.shown(paths.state, now)
+
+    def named(w: dict) -> dict:
+        run = core.read_json(paths.runs / f"{w['run']}.json", None) if w["run"] else None
+        return {"title": (notes.get(w["run"]) or {}).get("title") or (run if isinstance(run, dict) else {}).get("title") or w["what"], **{k: w[k] for k in ("why", "until") if k in w}}
+    return {**it, "running": [named(w) for w in it["running"]], "waits": [named(w) for w in it["waits"]], "queue": [{"title": q["title"]} for q in starts.waits(paths)]}
+
+
 def view(paths, snap: dict | None, now: float) -> dict:
     said = words(paths)
-    return {"at": now, "labels": labels(paths), "waiting": waiting(paths, said["notes"], now, snap), "working": working(paths, snap, said["notes"]), "next": said["next"],
+    return {"at": now, "labels": labels(paths), "waiting": waiting(paths, said["notes"], now, snap), "working": working(paths, snap, said["notes"]), "next": said["next"], "machine": computer(paths, said["notes"], now),
             "closed": [{"id": c["key"], "title": c["note"]["title"]} for c in said["closed"] if now - c["at"] < BACK_SEC and c["key"] not in said["notes"]]}

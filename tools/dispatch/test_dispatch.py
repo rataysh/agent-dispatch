@@ -16,18 +16,19 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import demo  # noqa: E402
 import dispatch_core as core  # noqa: E402
 import cards  # noqa: E402
+import machine  # noqa: E402
 
 
 core.targets.use(demo.book())  # the publishing places in this process are made up
 
 
 class FakeShell(core.Shell):
-    """agent-term — by a table of answers; resources.py and worktree/new are fake; git and sh are real."""
+    """agent-term — by a table of answers; the computer is always free and worktree/new is fake; git and sh are real."""
 
     def __init__(self, wt_path="/tmp/wt"):
         super().__init__(term_bin="AGENT_TERM")
         self.calls, self.terminals, self.agents = [], [], []
-        self.resources_code, self.wt_path, self.term_fail = 0, wt_path, False
+        self.busy, self.wt_path, self.term_fail = "", wt_path, False
 
     def run(self, argv, cwd=None, timeout=120, env=None):
         self.calls.append(list(argv))
@@ -35,12 +36,13 @@ class FakeShell(core.Shell):
             if self.term_fail:
                 return 1, "", "connect ECONNREFUSED"
             return 0, json.dumps({"ok": True, "result": self.term_result(argv[1:-1])}), ""
-        if argv[-1] == "check" and argv[1].endswith("resources.py"):
-            return self.resources_code, "" if self.resources_code == 0 else "low memory: 1 GB", ""
         if argv[0].endswith("worktree/new"):
             name = argv[argv.index("--name") + 1]
             return 0, json.dumps({"path": self.wt_path, "branch": f"run/{name}"}), ""
         return super().run(argv, cwd=cwd, timeout=timeout, env=env)
+
+    def may_start(self, state):
+        return machine.Answer(not self.busy, [("load", self.busy)] if self.busy else [])
 
     def term_result(self, args):
         if args[:2] == ["terminal", "create"]:
@@ -55,6 +57,9 @@ class FakeShell(core.Shell):
         return [c for c in self.calls if c[0] == "AGENT_TERM" and c[1:3] == sub]
 
 
+READINGS = {"UML_LOAD_PER_CORE": "0", "UML_DISK_FREE_GB": "500", "UML_HEAT_LEVEL": "0"}  # a free computer; a process started with its own env needs them too
+
+
 class Base(unittest.TestCase):
     def setUp(self):
         env = mock.patch.dict(os.environ)  # a lead runs these tests too: its UML_ROLE and scope are not their business
@@ -63,6 +68,7 @@ class Base(unittest.TestCase):
         for key in [k for k in os.environ if k.startswith("UML_")]:
             del os.environ[key]
         os.environ["UML_PAGE"] = "0"  # no server of the live page behind a test
+        os.environ.update(READINGS)  # this computer may be busy or warm right now
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
         self.hub = root / "hub"
@@ -71,7 +77,6 @@ class Base(unittest.TestCase):
         (self.hub / "tools" / "agent-hooks").mkdir(parents=True)
         (self.hub / "tools" / "worktree").mkdir(parents=True)
         (self.hub / "tools" / "dispatch" / "agent-settings.json").write_text('{"hooks": {}}')
-        (self.hub / "tools" / "agent-hooks" / "resources.py").write_text("")
         (self.hub / "tools" / "worktree" / "new").write_text("")
         (self.hub / "projects" / "demo-a" / "PROJECT.md").write_text(
             "---\nkind: web\nchecks: npm test\nskills_off: [playtest, ui-check]\n---\nDemo A.\n")
@@ -180,9 +185,9 @@ class TestStart(Base):
         self.assertTrue(brief.startswith("# Worker demo-a\nrules"))
         self.assertIn("UML_ROLE=worker", self.sh.term_calls(["terminal", "create"])[0][-2])
 
-    def test_resources_refusal_stops_before_worktree(self):
-        self.sh.resources_code = 1
-        with self.assertRaisesRegex(core.DispatchError, "low memory"):
+    def test_a_busy_computer_stops_before_worktree(self):
+        self.sh.busy = "load 3.0 per core"
+        with self.assertRaisesRegex(core.NotNow, "load 3.0"):
             self.start()
         self.assertFalse([c for c in self.sh.calls if c[0].endswith("worktree/new")])
         self.assertEqual(core.load_runs(self.paths), [])
@@ -190,9 +195,6 @@ class TestStart(Base):
     def test_missing_other_agents_files_give_clear_errors(self):
         (self.hub / "tools" / "worktree" / "new").unlink()
         with self.assertRaisesRegex(core.DispatchError, "tools/worktree/new.*sparse copies"):
-            self.start()
-        (self.hub / "tools" / "agent-hooks" / "resources.py").unlink()
-        with self.assertRaisesRegex(core.DispatchError, "resources.py.*the resource check"):
             self.start()
 
     def test_unknown_project(self):
@@ -303,7 +305,7 @@ class TestStatusSendStop(Base):
         core.cmd_stop(self.sh, self.paths, run["run_id"])
         self.assertTrue(self.sh.term_calls(["terminal", "close"]))
         self.assertEqual(core.load_run(self.paths, run["run_id"])["state"], "stopped")
-        self.assertEqual(core.cmd_status(self.sh, self.paths), ["dispatcher: not named · watcher: none", "No runs."])
+        self.assertEqual(core.cmd_status(self.sh, self.paths), ["dispatcher: not named · watcher: none", "No runs.", "This computer: load 0.0 per core"])
 
     def test_unknown_run(self):
         with self.assertRaisesRegex(core.DispatchError, "no run"):

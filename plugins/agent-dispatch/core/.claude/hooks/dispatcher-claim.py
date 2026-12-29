@@ -35,6 +35,10 @@ def main() -> int:
     if not core.is_claim(data.get("prompt")):
         return 0
     paths = core.Paths()
+    import machines
+    if why := machines.why_no_dispatcher(paths.state):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": why}}, ensure_ascii=False))
+        return 0
     core.write_dispatcher(paths, str(data["session_id"]), data.get("cwd"))
     print(json.dumps({"systemMessage": core.CLAIM_NOTE,
                       "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",

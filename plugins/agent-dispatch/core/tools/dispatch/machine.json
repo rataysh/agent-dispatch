@@ -1,0 +1,17 @@
+{
+  "about": "When new work may start on this Mac. Your own numbers: `machine.py rules --set wait_minutes=20`, they lie in <state>/machine.json over these. go — may start, wait — waits. render — one that already runs and can go on from the last ready frame.",
+  "load_per_core": {"warn": 1.0, "agent": 2.0, "heavy": 2.0},
+  "free_disk_gb": {"warn": 40, "agent": 15, "heavy": 15},
+  "heat": {
+    "normal": {"agent": "go", "heavy": "go", "render": "go"},
+    "warm": {"agent": "go", "heavy": "wait", "render": "go"},
+    "hot": {"agent": "wait", "heavy": "wait", "render": "wait"},
+    "critical": {"agent": "wait", "heavy": "wait", "render": "wait"}
+  },
+  "hot_after_seconds": 120,
+  "calm_seconds": 60,
+  "wait_minutes": 30,
+  "turn_minutes": 240,
+  "heavy_programs": ["blender", "unity", "realesrgan-ncnn-vulkan", "realcugan-ncnn-vulkan", "waifu2x-ncnn-vulkan", "upscayl-bin"],
+  "heavy_scripts": []
+}

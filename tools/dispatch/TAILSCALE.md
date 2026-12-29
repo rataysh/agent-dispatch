@@ -27,6 +27,8 @@ The rule, whole; it takes the place of everything in the editor. A person who al
 }
 ```
 
+A second Mac that shall open the board and help with agents ([MACHINES.md](MACHINES.md)) is one more grant and nothing more: `{ "src": ["helper"], "dst": ["computer"], "ip": ["tcp:22", "tcp:443"] }`, with its address in `hosts`. The way back, computer → helper, is not needed.
+
 ## Where people get stuck
 
 - The questions after the sign-up change nothing: any answer will do.

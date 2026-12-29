@@ -171,7 +171,7 @@ def bash_problem(data):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import hooklib
 
-    found = next((p for argv, _ in hooklib.bash_commands(data) if (p := launch_problem(argv, hooklib))), None)
+    found = next((p for argv, _ in hooklib.bash_commands(hooklib.as_bash(data)) if (p := launch_problem(argv, hooklib))), None)
     return found if found and hooklib.role(data) else None
 
 
@@ -197,7 +197,7 @@ def main():
     if not isinstance(tool_input, dict):
         return 0
     problem = None
-    if tool == "Bash":
+    if tool in ("Bash", "Monitor"):
         try:
             started = bash_problem(data)
         except Exception as e:  # a hook never breaks the session

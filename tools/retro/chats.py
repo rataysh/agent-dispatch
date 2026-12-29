@@ -1,4 +1,4 @@
-"""Reads the workshop's chats from ~/.claude/projects: only its own folders, only reading."""
+"""Reads the workshop's chats from ~/.claude/projects and those of Codex (codex.py): only its own folders, only reading."""
 import glob
 import json
 import os
@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "dispatch"))
+import codex  # noqa: E402
 import repos  # noqa: E402  projects from other repositories
 import speech  # noqa: E402  how a lead's chat begins, in the languages of this workshop
 import workshop  # noqa: E402  the name of the workshop and the folder of copies
@@ -15,6 +16,7 @@ import workshop  # noqa: E402  the name of the workshop and the folder of copies
 TOKENS = {"input_tokens": "new", "cache_creation_input_tokens": "new",
           "cache_read_input_tokens": "reread", "output_tokens": "out"}
 LEAD = speech.local().lead_start
+BRIEF = re.compile(r"[^/~]{1,80}[/~][^\n?]*/briefs/[\w.-]+-\d{4}-\d{6}[\w-]*\.md(?![A-Za-z0-9_-])[^?]{0,400}\Z")  # the same in any language, also of an earlier workshop
 SERVICE = re.compile(
     r"^(?:<(?:command-|local-command|task-notification|agent-message|bash-|artifact-content)|"
     r"This session is being continued|\[Request interrupted|──── From:|\[SYSTEM NOTIFICATION|Caveat:)")
@@ -42,6 +44,8 @@ class Chat:
     folder: str
     sub: bool = False
     lead: bool = False
+    copy: bool = False  # it stands in a folder where agents work
+    begun: bool = False
     events: list = field(default_factory=list)
     usage: dict = field(default_factory=dict)   # response id → {new, reread, out}
 
@@ -80,6 +84,12 @@ def workshop_dirs(base):
 
     Other folders are not opened at all; probes of the dispatcher (…-probe…) are not work and are left out too.
     """
+    ours = ours_by_name()
+    return [os.path.join(base, name) for name in (sorted(os.listdir(base)) if os.path.isdir(base) else []) if ours(name)]
+
+
+def ours_by_name():
+    """The question "is a folder with this name the workshop's", answered for many folders."""
     main, copies = folder_name(workshop.main_copy()), copies_names()
     try:
         clones = sorted({folder_name(home.clone) for home in repos.table().values()})
@@ -87,19 +97,21 @@ def workshop_dirs(base):
         clones = []
     ours = (workshop.main_copy(), *workshop.copies_dirs())
     others = [n for d in ours for p in neighbours(d) if not any(str(o).startswith(p + "/") for o in ours) and (n := folder_name(p)) not in (main, *copies, *clones)]
-    out = []
-    for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
+
+    def mine_is(name):
         mine = (name in (main, *copies) or name.startswith((main + "--claude-worktrees-", main + "-projects-",
                                                          main + "-tools", *(c + "-" for c in copies)))
                 or name in clones or name.startswith(tuple(c + "--claude-worktrees-" for c in clones)))
         if any(name == o or name.startswith(o + "-") for o in others) and name not in clones:
-            continue
-        if mine and not name.startswith(tuple(c + "-probe" for c in copies)):
-            out.append(os.path.join(base, name))
-    return out
+            return False
+        return mine and not name.startswith(tuple(c + "-probe" for c in copies))
+    return mine_is
 
 
-def chat_files(base):
+def chat_files(base, of_codex=None):
+    if of_codex:
+        ours = ours_by_name()
+        yield from ((folder_name(cwd), path) for cwd, path in codex.files(of_codex, lambda cwd: ours(folder_name(cwd))))
     for folder in workshop_dirs(base):
         for path in glob.glob(os.path.join(glob.escape(folder), "**", "*.jsonl"), recursive=True):
             rel = os.path.relpath(path, folder).split(os.sep)
@@ -108,6 +120,8 @@ def chat_files(base):
 
 
 def chat_key(path, folder):
+    if os.path.basename(path).startswith("rollout-"):
+        return codex.key(path)
     rel = os.path.relpath(path, folder).split(os.sep)
     name = os.path.splitext(rel[-1])[0]
     if len(rel) == 1:
@@ -156,8 +170,24 @@ def kind_of(origin):
     return origin.get("kind") if isinstance(origin, dict) else None
 
 
+def typed(chat, no, ts, text):
+    """A message typed into a chat: from the owner, or from the dispatcher once the chat has turned out to be a lead's."""
+    first, chat.begun = not chat.begun, chat.begun or bool(text)
+    if first and (LEAD.match(text) or chat.copy and BRIEF.match(text)):  # later the same words are somebody talking about a brief
+        chat.lead = True            # from here the dispatcher writes to this chat, not the owner
+    elif text:
+        yield Event(no, ts, "dispatcher" if chat.lead else "owner", text)
+
+
 def parse_record(chat, no, o, ts):
     """One line of a chat → events. Tokens are summed separately, by response id."""
+    if isinstance(o.get("payload"), dict):  # Codex
+        for kind, text, name, id_, error in codex.record(o):
+            if kind != "person":
+                yield Event(no, ts, kind, text, name, id_, error)
+            elif not chat.sub:
+                yield from typed(chat, no, ts, owner_words(text))
+        return
     msg = o.get("message") if isinstance(o.get("message"), dict) else {}
     content = msg.get("content")
     typ = o.get("type")
@@ -196,16 +226,13 @@ def parse_record(chat, no, o, ts):
     if raw.startswith("[Request interrupted"):
         yield Event(no, ts, "interrupt", raw)
     elif kind_of(o.get("origin")) == "human" and not o.get("isMeta") and not o.get("isCompactSummary"):
-        text = owner_words(raw)
-        if LEAD.match(text):
-            chat.lead = True            # from here the dispatcher writes to this chat, not the owner
-        elif text:
-            yield Event(no, ts, "dispatcher" if chat.lead else "owner", text)
+        yield from typed(chat, no, ts, owner_words(raw))
 
 
-def load_chat(folder, path, since, until, seen, billed):
+def load_chat(folder, path, since, until, seen, billed, copies=()):
     key, root, sub = chat_key(path, folder)
-    chat = Chat(key, root, path, os.path.basename(folder), sub)
+    name = os.path.basename(folder)
+    chat = Chat(key, root, path, name, sub, copy=any(name == c or name.startswith(c + "-") for c in copies))
     with open(path, encoding="utf-8", errors="replace") as fh:
         for no, line in enumerate(fh, 1):
             if '"timestamp"' not in line:
@@ -227,6 +254,8 @@ def load_chat(folder, path, since, until, seen, billed):
             msg = o.get("message")
             if o.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
                 bill(chat, billed, msg)
+            if got := codex.usage(o):
+                keep_most(chat, billed, *got)
             for e in events:
                 last = next((x for x in reversed(chat.events[-12:]) if x.kind == e.kind), None)
                 if e.kind in ("owner", "dispatcher") and last and last.text == e.text:
@@ -237,24 +266,27 @@ def load_chat(folder, path, since, until, seen, billed):
 
 def bill(chat, billed, msg):
     """One model response takes several lines with the same id: the largest is taken, not the sum."""
-    mid = msg.get("id") or ""
-    owner = billed.setdefault(mid, chat)
     sums = {"new": 0, "reread": 0, "out": 0}
     for k, to in TOKENS.items():
         sums[to] += msg["usage"].get(k) or 0
+    keep_most(chat, billed, msg.get("id") or "", sums)
+
+
+def keep_most(chat, billed, mid, sums):
+    owner = billed.setdefault(mid, chat)
     old = owner.usage.get(mid, {"new": 0, "reread": 0, "out": 0})
     owner.usage[mid] = {k: max(old[k], sums[k]) for k in sums}
 
 
-def load(base, since, until, skip=()):
+def load(base, since, until, skip=(), of_codex=None):
     files = []
-    for folder, path in chat_files(base):
+    for folder, path in chat_files(base, of_codex):
         mtime = os.path.getmtime(path)
         if mtime >= since and chat_key(path, folder)[1] not in skip:
             files.append((mtime, folder, path))    # untouched since the start of the period: no records of it inside
-    seen, billed, out = set(), {}, []
+    seen, billed, out, copies = set(), {}, [], copies_names()
     for _, folder, path in sorted(files):
-        chat = load_chat(folder, path, since, until, seen, billed)
+        chat = load_chat(folder, path, since, until, seen, billed, copies)
         if chat.events or chat.usage:
             out.append(chat)
     return out

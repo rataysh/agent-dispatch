@@ -28,7 +28,7 @@ OPTIONS = {"npm": ({"--prefix", "-C", "-w", "--workspace", "--registry"}, {"-s",
            "yarn": ({"--cwd"}, {"-s", "--silent", "--help", "-h"}),
            "bun": ({"--cwd", "--filter", "-F"}, {"--silent", "--bun", "--if-present", "--help", "-h"}),
            "npx": ({"-p", "--package", "--prefix", "-w", "--workspace"}, {"-y", "--yes", "--no", "--no-install", "-q", "--quiet", "--bun"})}
-FOLDER = {"pnpm": ("-C", "--dir"), "yarn": ("--cwd",), "bun": ("--cwd",)}  # the command runs there; npm runs it where it stands
+FOLDER = {"pnpm": ("-C", "--dir"), "yarn": ("--cwd",), "bun": ("--cwd",), "uv": ("--directory",), "uvx": ("--directory",), "poetry": ("-C", "--directory")}  # the command runs there; npm runs it where it stands
 # the same for programs of the system
 SYSTEM = {"xargs": ({"-I", "-n", "-P", "-L", "-s", "-E", "-R", "-J", "-S", "-a", "-d", "--max-args", "--max-procs", "--arg-file", "--delimiter"},
                     {"-0", "-r", "-t", "-p", "-o", "-x", "-i", "--null", "--no-run-if-empty", "--verbose"}),
@@ -41,7 +41,17 @@ SYSTEM = {"xargs": ({"-I", "-n", "-P", "-L", "-s", "-E", "-R", "-J", "-S", "-a",
 LAUNCHERS = {"cross-env": (set(), set()), "dotenv": ({"-e", "-p"}, {"-o", "--override"}), "env-cmd": ({"-f", "--file", "-e", "--environments", "-r", "--rc-file"}, {"--no-override", "--silent"}),
              "tsx": (set(), set()), "ts-node": (set(), set())}
 GIT = ({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env", "--super-prefix"}, {"-p", "-P", "--no-pager", "--bare", "--paginate"})
+# uv run, poetry run, pipenv run, uvx: options with a value, without one; `run` may stand after options of the tool itself
+UV = {"uv": ({"--with", "--with-editable", "--with-requirements", "--python", "-p", "--group", "--no-group", "--only-group", "--extra", "--no-extra", "--project", "--directory", "--package", "--env-file", "--index-url",
+              "--index", "--default-index", "--extra-index-url", "-i", "-f", "--find-links", "-w", "-P", "-C", "--config-setting", "--config-file", "--cache-dir", "--color", "--resolution", "--prerelease", "--exclude-newer",
+              "--upgrade-package", "--refresh-package", "--reinstall-package", "--from", "--link-mode", "--index-strategy", "--keyring-provider", "--python-platform", "-c", "--constraints", "--overrides", "--allow-insecure-host"},
+             {"-q", "--quiet", "-v", "--verbose", "-n", "--no-cache", "--offline", "--frozen", "--locked", "--no-sync", "--no-project", "--isolated", "--active", "--exact", "--all-extras", "--all-groups", "--no-dev", "--dev", "--only-dev",
+              "--no-default-groups", "--no-env-file", "--no-config", "--no-progress", "--native-tls", "-U", "--upgrade", "--refresh", "--reinstall", "--managed-python", "--no-managed-python", "-s", "--script", "--gui-script", "--all-packages", "--no-editable"}),
+      "poetry": ({"-C", "--directory", "-P", "--project"}, {"-q", "--quiet", "-v", "-vv", "-vvv", "--verbose", "-n", "--no-interaction", "--no-plugins", "--no-cache", "--ansi", "--no-ansi"}),
+      "pipenv": ({"--python", "--pypi-mirror"}, {"-q", "--quiet", "-v", "--verbose", "--bare", "--clear", "--site-packages"})}
+UV["uvx"] = UV["uv"]
 OPENED = (*SYSTEM, *LAUNCHERS, "find", "concurrently", "nodemon", "cross-env-shell")
+MACHINE = "machine.py"  # machine.py run --for "…" -- <command>: waits for the computer and becomes that command
 ASSIGN = re.compile(r"[A-Za-z_]\w*=")
 
 
@@ -189,6 +199,28 @@ def of_git(argv: list[str]) -> tuple[list[list[str]], list[str]]:
     return started, lines
 
 
+def of_uv(argv: list[str]) -> list[list[str]]:
+    """What uv run, uv tool run, uvx, poetry run and pipenv run start: every reading."""
+    name, own = os.path.basename(argv[0]), argv[1:]
+    options, out = UV[name], []
+    if name == "uvx":
+        begins = [0]
+    else:
+        begins = [at + n for at in starts(own, *options) for n, words in ((1, ["run"]), (2, ["tool", "run"])) if own[at:at + n] == words]
+    for begin in begins:
+        words = own[begin:]
+        may, found = reached(words, *options)
+        for i in sorted(may):
+            if words[i] in ("-m", "--module", "-"):  # python's own
+                found = [at for at in found if at < i]
+                out.append(["python3", *words[i:]])
+                break
+        for at in found:
+            tool = words[at]
+            out.append(["python3", *words[at:]] if tool.endswith(".py") else [tool_name(tool) if name == "uvx" or "tool" in own[:begin] else tool, *words[at + 1:]])
+    return out
+
+
 def of_script(own: list[str]) -> tuple[list[list[str]], list[str]]:
     """Linux: script -qc 'line' file, script file -c 'line'; macOS: script -q file command, and -c there belongs to the command."""
     valued, plain = SYSTEM["script"]
@@ -209,25 +241,43 @@ def folder_of(argv: list[str], cwd: Path) -> Path:
     argv = unwrapped(argv)
     name = os.path.basename(argv[0])
     flags = ("-C",) if name == "git" else FOLDER.get(manager_of(name), ())
+    last = len(argv) - min((len(r) for r in of_uv(argv)), default=0) if name in UV else 0  # after it the words are the command's own
     for i, a in enumerate(argv[1:-1], 1):
         flag, eq, value = a.partition("=")
         if a in flags:
             cwd = cwd / os.path.expanduser(argv[i + 1])
         elif eq and flag in flags and flag.startswith("--"):
             cwd = cwd / os.path.expanduser(value)
-        elif a in EXEC | RUN or a == "--":
+        elif a in EXEC | RUN and name not in UV or a == "--" or name in UV and i >= last:
             break
     return cwd
+
+
+def of_machine(argv: list[str]) -> tuple[str, list[str]]:
+    """(the command of tools/dispatch/machine.py, what `run` starts); ("", []) — something else. The words before `--` are its own."""
+    at = 0
+    if re.fullmatch(r"python[\d.]*", os.path.basename(argv[0]), re.I):
+        at = 1
+        while argv[at:] and argv[at].startswith("-"):  # python3 -u -X utf8 machine.py
+            at += 2 if argv[at] in ("-X", "-W") else 1
+    if os.path.basename("".join(argv[at:at + 1])) != MACHINE:
+        return "", []
+    own = argv[at + 1:]
+    return next(iter(own), "status"), own[own.index("--") + 1:] if "--" in own else []
 
 
 def inside(argv: list[str]) -> tuple[list[list[str]], list[str]]:
     """(commands as words, shell lines) that this command starts itself. One level: the caller asks again for each of them."""
     argv = unwrapped(argv)
     name, own = tool_name(argv[0]), argv[1:]
+    if started := of_machine(argv)[1]:
+        return [started], []
     if manager_of(name) in (*RUNNERS, *MANAGERS):
         return of_manager(argv)
     if name == "git":
         return of_git(argv)
+    if name in UV:
+        return of_uv(argv), []
     if name == "find":
         runs = [own[i + 1:] for i, a in enumerate(own) if a in ("-exec", "-execdir", "-ok", "-okdir")]
         return [r[:next((i for i, a in enumerate(r) if a in (";", "+")), len(r))] for r in runs], []
@@ -240,7 +290,7 @@ def inside(argv: list[str]) -> tuple[list[list[str]], list[str]]:
     if name == "concurrently":
         return [], [a for a in own if not a.startswith("-")]
     if name == "nodemon":
-        return [], [own[i + 1] for i, a in enumerate(own[:-1]) if a in ("-x", "--exec")]
+        return [], [a.partition("=")[2] if "=" in a else "".join(own[i + 1:i + 2]) for i, a in enumerate(own) if re.match(r"(?:-x|--exec)(?:=|$)", a)]
     if name == "cross-env-shell":
         return [], [" ".join(own)]
     if name in SYSTEM or name in LAUNCHERS:

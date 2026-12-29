@@ -14,7 +14,7 @@ The owner's task → **dispatcher** (skill `dispatch`) → the project's **lead*
 - A question — only about something expensive or irreversible and with a recommendation; decide the rest yourself and tell afterwards. Publish outward only to the places in the card's `publish`; anything else — on the owner's direct word.
 - A check's status is **passed / error / not verified**, with evidence. A build is not behaviour, a plan is not work.
 - A test — for a bug (fails before the fix) and for logic rules, not to raise the test count. A repository script failed because of its own bug — skill `script-failure-fix`, no workaround.
-- A problem (≥ 10 minutes, rework, a false assumption) — at once a file in `work/problems/` with a "Protection" field; what a hook, a script or a test can hold is held by it, with a test; a rule in words only where code cannot check, and it says why.
+- A problem (≥ 10 minutes, rework, a false assumption) — at once a file in `work/problems/` with the fields "Protection" and `protection_state` (done, open or impossible; the open ones are in `dispatch backlog`); what a hook, a script or a test can hold is held by it, with a test; a rule in words only where code cannot check, and it says why.
 - What is outdated is deleted, history is in git. Verified work — commit, push and merge into `main` without asking the owner; don't bypass hooks, don't touch what is not yours.
 
 ## Communication

@@ -14,6 +14,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dispatch_core as core  # noqa: E402
+import live_page  # noqa: E402
 import terminals  # noqa: E402
 from test_dispatch import Base, FakeShell  # noqa: E402
 
@@ -203,6 +204,19 @@ class WholeWay(Base):
         core.close_terminal(self.sh, run)
         self.assertFalse(terminals.any_own(self.sh.terms))
         core.close_terminal(self.sh, run)  # already closed — not an error
+
+    def test_an_ended_program_is_named(self):
+        """Its last screen stays, without a question on it: "the reason is not recognised" sent the dispatcher to look for one."""
+        run, seen = self.start(), {}
+        self.addCleanup(lambda: core.close_terminal(self.sh, run))
+        self.event(seen, "waiting")
+        os.kill(self.sh.term("terminal", "list")["terminals"][0]["childPid"], 9)
+        end = time.monotonic() + 10
+        while not core.ended(run, snap := core.snapshot(self.sh)) and time.monotonic() < end:
+            time.sleep(0.05)
+        self.event({**seen, "unseen": {run["run_id"]: 0}}, "its program has ended")
+        self.assertIn("agent: its program has ended", "\n".join(core.cmd_status(self.sh, self.paths)))
+        self.assertEqual([r["how"] for r in live_page.working(self.paths, snap, {})], ["stopped"])
 
     def test_vanished_terminal_is_reported(self):
         run, seen = self.start(), {}

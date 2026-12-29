@@ -12,6 +12,10 @@ import re
 import shlex
 from pathlib import Path
 
+from closed_places import closed_folders, named_in
+import own_settings
+import reader_shell
+
 ROLES = ("lead", "worker", "research")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULTS = {"claude": ("opus", "medium"), "codex": ("gpt-6.3-astra", "low"),
@@ -90,14 +94,15 @@ PLAIN_NOTE = """
 ## The project is an ordinary folder without a git server
 
 - The working folder is the project itself, `{path}`: you change the person's real files, there is no separate copy. Write only inside it; read freely.
-- Rules: `{worktree}/CLAUDE.md`; the project's card and notes: `{worktree}/projects/{project}/`, if they are there, read-only.
+- This section is stronger than what the brief says about branches, copies, commits and `work/problems/`.
+- Rules: `{worktree}/CLAUDE.md`, read-only. The project's card, the one `dispatch merge` takes `checks` from: `git -C {worktree} show origin/main:projects/{project}/PROJECT.md`. No such file, or `checks: none` — merge checks nothing: find the project's own tests and run them yourself.
 - A snapshot was taken before you started: `dispatch undo {run}` brings the folder back. Make no backup copies of your own, no `git init`, no commits; do not push, whatever remotes it has.
 {end}
 """
 PLAIN_END = """- Nothing is merged into a branch. Finished — `"$UML_HUB/tools/dispatch/dispatch" merge`: it runs `checks` from the card and records the work as accepted; then `state: done`, `shipped: none`, `nothing_to_ship: the work is in the folder`.
 - Journal of problems: `$UML_STATE/problems/`. Helpers are only subagents of this chat: one agent works in the folder at a time."""
 # Codex cannot write the state of the run from its sandbox: the dispatcher accepts. nothing_to_ship would tell it that there is nothing to accept
-PLAIN_END_OTHERS = """- This section is stronger than what the brief says about branches, commits, `dispatch merge` and the place for problems: here you do not commit and do not merge. Finished — run the `checks` of the card yourself, then `state: done`, `shipped: none`, without a line `nothing_to_ship`: the dispatcher runs the checks and accepts the work.
+PLAIN_END_OTHERS = """- Here you do not commit and do not call `dispatch merge`. Finished — run the `checks` of the card yourself, then `state: done`, `shipped: none`, without a line `nothing_to_ship`: the dispatcher runs the checks and accepts the work.
 - Problems go into your last message. You work alone: one agent works in the folder at a time."""
 
 
@@ -224,7 +229,6 @@ def untrusted_copy(run: dict) -> list[str]:
     return ["-c", f'projects={{{json.dumps(run["disposable"]["at"], ensure_ascii=False)}={{trust_level="untrusted"}}}}']
 
 
-CLOSED = ("briefs", "reports", "status", "runs", "terms", "plans", "validation", "problems")  # of the state folder, even if not there yet
 # Codex tells the model which folders are closed, and it obeys: it would not write its own report into one of them
 OPEN_FILES = (" The folders of briefs, reports and statuses are closed to you because of other agents' files; your own brief is open for reading, "
               "your own report and status named in it for writing: use their full paths.")
@@ -234,14 +238,12 @@ def closed_reading(run: dict) -> list[str]:
     """Codex reads the whole disk by default. A researcher is independent: its sandbox does not see what other agents wrote or were told
     (the state folder but for its own brief and the rules) and the recorded chats of the programs. The rest stays readable, the project's
     git data too. No --sandbox here: with it Codex ignores the profile."""
-    state, home = Path(run["status_file"]).parent.parent, Path.home()
-    codex = Path(os.environ.get("CODEX_HOME") or home / ".codex")
-    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-    others = sorted({*CLOSED, *(p.name for p in state.iterdir() if p.is_dir())} - {"core"})
-    closed = [*(state / n for n in others), codex / "sessions", claude / "projects", home / ".gemini/antigravity-cli/brain"]
+    state = Path(run["status_file"]).parent.parent
+    closed = closed_folders(state)
     store = git_store(run)
     needed = {run["worktree"]: "write", **({str(store[1]): "read"} if store else {})}  # named only when a person keeps copies or repositories in the state folder
     rules = {**{str(p): "deny" for p in closed}, **{p: how for p, how in needed.items() if any(c in Path(p).parents for c in closed)},
+             **{p: "read" for p in named_in(Path(run["brief"]), state) if any(c == Path(p) or c in Path(p).parents for c in closed)},
              str(run["brief"]): "read", **{p: "write" for p in own_files(run)}}
     table = ", ".join(f"{json.dumps(p, ensure_ascii=False)}={json.dumps(how)}" for p, how in rules.items())
     return ["-c", 'default_permissions="reader"', "-c", f'permissions.reader={{extends=":workspace", filesystem={{{table}}}}}']
@@ -287,14 +289,12 @@ def command(run: dict, settings: Path) -> str:
     if run.get("plain"):
         env["UML_PLAIN"] = run["cwd"]
     env.update({k: os.environ[k] for k in ("CLAUDE_CONFIG_DIR", "CODEX_HOME") if os.environ.get(k)})  # the terminal starts from a clean environment
+    env.update({**own_settings.idle_compaction(run), **reader_shell.environment(run, settings.parent)})
     cd = f"cd {shlex.quote(run['cwd'])} && " if run.get("cwd") else ""
     if run.get("agent", "claude") != "claude":
         env["UML_SETTINGS"] = str(settings)  # the list of guards for the Antigravity adapter
         if run["agent"] == "antigravity" and run["role"] == "research":
             env["UML_READS"] = os.pathsep.join(readable(run))
-    elif cd:
-        pass
-    elif run["project"] != "hub" and not run.get("repo"):
+    elif not cd and run["project"] != "hub" and not run.get("repo"):
         cd = f"cd {shlex.quote('projects/' + run['project'])} && "
-    envs = " ".join(f"{k}={shlex.quote(v)}" for k, v in env.items())
-    return f"{cd}{envs} {shlex.join(argv(run, settings))}"
+    return cd + " ".join([*(f"{k}={shlex.quote(v)}" for k, v in env.items()), shlex.join(argv(run, settings))])

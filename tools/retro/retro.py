@@ -38,7 +38,7 @@ def scan(args):
     until = args.until or time.time()
     since = args.since or until - args.days * 86400
     here = os.environ.get("CLAUDE_CODE_SESSION_ID")
-    found_chats = ch.load(args.base, since, until, skip={here} if here and not args.include_self else ())
+    found_chats = ch.load(args.base, since, until, skip={here} if here and not args.include_self else (), of_codex=args.codex)
     if not found_chats:
         print("No chats of the workshop in this period.")
         return 1
@@ -49,9 +49,9 @@ def scan(args):
     return 0
 
 
-def find_file(base, key):
+def find_file(base, key, of_codex=None):
     root, _, sub = key.partition("/")
-    hits = [(folder, p) for folder, p in ch.chat_files(base) if ch.chat_key(p, folder)[0] == f"{root}/{sub}".rstrip("/")]
+    hits = [(folder, p) for folder, p in ch.chat_files(base, of_codex) if ch.chat_key(p, folder)[0] == f"{root}/{sub}".rstrip("/")]
     return max(hits, key=lambda x: os.path.getmtime(x[1])) if hits else None
 
 
@@ -62,12 +62,12 @@ def show(args):
     code = 0
     for place in args.places:
         key, _, no = place.rpartition(":")
-        hit = find_file(args.base, key) if no.isdigit() else None
+        hit = find_file(args.base, key, args.codex) if no.isdigit() else None
         if not hit:
             print(f"{place}: no such chat (the format is 1a2b3c4d:883)", file=sys.stderr)
             code = 1
             continue
-        chat = ch.load_chat(*hit, 0, float("inf"), set(), {})
+        chat = ch.load_chat(*hit, 0, float("inf"), set(), {}, ch.copies_names())
         near = min(range(len(chat.events)), key=lambda i: abs(chat.events[i].line - int(no)), default=None)
         if near is None:
             continue
@@ -89,7 +89,7 @@ def show(args):
 def cost(args):
     sid = args.session or os.environ.get("CLAUDE_CODE_SESSION_ID") or ""
     total, billed, files = {"new": 0, "reread": 0, "out": 0}, {}, 0
-    for folder, path in ch.chat_files(args.base):
+    for folder, path in ch.chat_files(args.base, args.codex):
         if sid and ch.chat_key(path, folder)[1].startswith(sid):
             files += 1
             for k, v in ch.load_chat(folder, path, 0, float("inf"), set(), billed).tokens().items():
@@ -125,6 +125,7 @@ def main(argv=None):
     s.add_argument("target")
     s.set_defaults(run=lambda a: page.main(a.source, a.target))
     args = ap.parse_args(argv)
+    args.codex = ch.codex.HOME if args.base == BASE else None  # tests have chats of their own
     try:
         return args.run(args)
     except ValueError as err:

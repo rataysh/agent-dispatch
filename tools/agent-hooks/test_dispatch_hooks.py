@@ -1,4 +1,4 @@
-"""Offline tests of the dispatcher hooks: ask-guard, resources, wake.sh,
+"""Offline tests of the dispatcher hooks: ask-guard, wake.sh,
 hub-hook.sh and tools/dispatch/agent-settings.json. No claude, no terminals, no git writes."""
 import importlib.util
 import json
@@ -105,33 +105,6 @@ class AskGuardTests(unittest.TestCase):
     def test_bad_input_passes(self):
         out = run(self.hook, '{', {'UML_ROLE': 'lead'})
         self.assertEqual((out.returncode, out.stdout), (0, ''))
-
-
-class ResourcesTests(unittest.TestCase):
-    def setUp(self):
-        self.res = load(HERE / 'resources.py')
-        self.limits = self.res.thresholds({})
-
-    def test_verdicts(self):
-        cases = [(100, 1, 10, 0, 'ok:'), (30, 1, 10, 0, 'warn:'), (10, 1, 10, 1, 'refuse:'),
-                 (100, 25, 10, 1, 'refuse:'), (100, 15, 10, 0, 'warn:')]
-        for free, load, cores, code, prefix in cases:
-            got = self.res.verdict(free, load, cores, self.limits)
-            self.assertEqual(got[0], code, got)
-            self.assertTrue(got[1].startswith(prefix), got)
-            self.assertNotIn('\n', got[1])
-
-    def test_thresholds_from_env(self):
-        limits = self.res.thresholds({'UML_DISK_MIN_GB': '500'})
-        self.assertEqual(self.res.verdict(100, 0, 1, limits)[0], 1)
-
-    def test_cli_one_line(self):
-        out = run([sys.executable, '-B', str(HERE / 'resources.py'), 'check'], env={'UML_DISK_MIN_GB': '0.001',
-                  'UML_DISK_WARN_GB': '0.001', 'UML_LOAD_MAX': '1000', 'UML_LOAD_WARN': '1000'})
-        self.assertEqual((out.returncode, out.stdout.count('\n')), (0, 1), out.stdout + out.stderr)
-        self.assertTrue(out.stdout.startswith('ok:'))
-        bad = run([sys.executable, '-B', str(HERE / 'resources.py'), 'check'], env={'UML_DISK_MIN_GB': 'x'})
-        self.assertEqual(bad.returncode, 2)
 
 
 class FakeHubTests(unittest.TestCase):

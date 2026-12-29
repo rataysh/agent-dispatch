@@ -55,7 +55,7 @@ class TestMerge(foreign.World):
 
     def test_problem_file_goes_to_the_repository(self):
         run = self.start()
-        self.commit(run, {"work/problems/2026-12-22-lead-x.md": "# X\n\n**Protection:** none\n"})
+        self.commit(run, {"work/problems/2026-12-22-lead-x.md": "# X\n\n**Protection:** none\nprotection_state: impossible a test\n"})
         self.merge_(run)
 
     def test_red_checks_and_lost_card(self):

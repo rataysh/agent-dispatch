@@ -183,7 +183,7 @@ impl Holder {
         if running {
             v["agent"] = json!({
                 "agent": live.agent.state.map(|_| live.agent.name.as_str()), "state": live.agent.state.unwrap_or("unknown"),
-                "lastAssistantMessage": live.agent.message, "updatedAt": live.agent.updated,
+                "lastAssistantMessage": live.agent.message, "updatedAt": live.agent.updated, "parked": live.agent.parked,
             });
         }
         v

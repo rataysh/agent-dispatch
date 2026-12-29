@@ -101,13 +101,13 @@ class TestSwitch(installed.Installed):
         self.off.write_text("")
         words = {"start": ("--project", "game", "--title", "t", "--task-file", self.task), "send": ("x", "hello"), "answer": ("1", "go"), "approve": ("x", "merge", "go"),
                  "merge": ("x",), "request": ("do it",), "connect": (self.toys,),
-                 "page": (), "note": ("1", "--title", "t"), "next": ("a step",)}
+                 "page": (), "note": ("1", "--title", "t"), "next": ("a step",), "scope": ("x", "--add", "kit", "why")}
         for name, more in words.items():
             p = self.dispatch(name, *more)
             self.assertEqual((p.returncode, "switched off" in p.stderr), (1, True), (name, p.stderr))
         self.assertFalse((self.paths.state / "requests.json").exists())
-        for name in ("status", "inbox", "recover", "backlog"):
-            self.assertNotIn("switched off", self.dispatch(name).stderr, name)
+        for name in ("status", "inbox", "recover", "backlog", "close"):
+            self.assertNotIn("switched off", self.dispatch(name, *(("1", "done") if name == "close" else ())).stderr, name)
         self.assertNotIn("switched off", self.dispatch("stop", "nobody").stderr)
         p = self.dispatch("--help")
         known = set(p.stdout.partition("{")[2].partition("}")[0].split(","))

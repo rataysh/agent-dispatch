@@ -148,9 +148,13 @@ class TestLife(PageBase):
             page_mode.command(self.paths)
             page_mode.command(self.paths, new_link=True)
             data = page_settings.settings(self.paths)
-            time.sleep(0.6)  # the previous one has had the time to leave
-            self.assertEqual(len(born), 2)
-            self.assertTrue(born[1].is_alive() and page_mode.answers(data) and page_server.serves(self.paths, data))
+            born[0].join(5)
+            self.assertFalse(born[0].is_alive(), "the previous one leaves")
+            end = time.time() + 5
+            while sum(t.is_alive() for t in born) > 1 and time.time() < end:  # on a busy machine more than one was started; the lock leaves one
+                time.sleep(0.05)
+            self.assertEqual([t.is_alive() for t in born].count(True), 1)
+            self.assertTrue(page_mode.answers(data) and page_server.serves(self.paths, data))
             self.assertNotIn(data["key"], (live_page.folder(self.paths) / page_server.SERVED).read_text())
         with mock.patch.object(core, "is_off", return_value=True):
             [t.join(5) for t in born]

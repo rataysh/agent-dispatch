@@ -11,7 +11,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import problems  # noqa: E402
 import repos  # noqa: E402
+import workshop  # noqa: E402
 
 FILE = "docs/backlog.md"
 TITLE_LEN = 110
@@ -97,9 +99,24 @@ def read(sh, hub: Path, project: str, home: repos.Home | None = None) -> str | N
     return out if code == 0 else None
 
 
-def lines(project: str, text: str | None) -> list[str]:
+def debts(hub: Path, homes: dict[str, repos.Home], known: list[str]) -> dict[str, list[str]]:
+    """{project: its problems without a protection} from the workshop, the repositories of the projects and the common journal of the state folder."""
+    sources, seen = [("hub", problems.journal(hub, "HEAD"))], set()
+    for home in homes.values():
+        if home.clone in seen or home.guest:
+            continue
+        seen.add(home.clone)
+        mine = [h.project for h in homes.values() if h.clone == home.clone]
+        sources.append((mine[0] if len(mine) == 1 else f"{home.repo} (the common journal)", problems.journal(home.clone, home.tip)))
+    common = workshop.state_dir(hub=hub) / "problems"
+    sources.append(("hub", {p.name: p.read_text(encoding="utf-8", errors="replace") for p in common.glob("*.md")}))
+    return problems.open_ones(sources, set(known))
+
+
+def lines(project: str, text: str | None, debts: list[str] = ()) -> list[str]:
+    owed = [f"Problems without a protection: {len(debts)}", *debts] if debts else []
     if text is None:
-        return [f"## {project} · no backlog"]
+        return [f"## {project} · no backlog", *owed]
     data = parse(text)
     out = [f"## {project}" + (f" · {data['name']}" if data["name"] else "")]
     if data["note"]:
@@ -107,7 +124,7 @@ def lines(project: str, text: str | None) -> list[str]:
     for section, items in data["sections"]:
         out.append(f"{section or 'No section'}: " + (str(len(items)) if items else "empty"))
         out += [f"  - {i}" for i in items]
-    return out
+    return out + owed
 
 
 def summary(sh, hub: Path, project: str | None = None) -> list[str]:
@@ -119,8 +136,10 @@ def summary(sh, hub: Path, project: str | None = None) -> list[str]:
     if project and project not in known:
         raise LookupError("\n".join([f"no project {project}; there are: {', '.join(known)}", *wrong]))
     blocks = [(p, read(sh, hub, p, homes.get(p))) for p in ([project] if project else known)]
-    blocks.sort(key=lambda b: b[1] is None)  # projects without a backlog go last
+    owed = debts(hub, homes, known)
+    blocks += [(p, None) for p in owed if p not in known and not project]
+    blocks.sort(key=lambda b: b[1] is None and b[0] not in owed)  # projects without a backlog go last
     out: list[str] = [*wrong]
     for p, text in blocks:
-        out += ([""] if out and text is not None else []) + lines(p, text)
+        out += ([""] if out and (text is not None or p in owed) else []) + lines(p, text, owed.get(p, ()))
     return out

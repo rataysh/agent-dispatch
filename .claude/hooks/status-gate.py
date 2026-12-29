@@ -38,8 +38,11 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooklib  # noqa: E402  puts tools/dispatch on the path
+import helpers  # noqa: E402
+import problems  # noqa: E402
 import reports  # noqa: E402
 import speech  # noqa: E402
+import waits  # noqa: E402
 
 FIELDS = ("state", "next")
 LINE = re.compile(r"^\s*([a-z_]+)\s*:[ \t]*(.*)$", re.M)
@@ -63,8 +66,14 @@ def content_problem(fields: dict, role: str, message) -> str | None:
             and len([p for p in need.split(" · ") if p.strip()]) < 3:
         return ("needs_owner has the wrong form: \"<decision> · <options> · <recommendation>\" joined by \" · \", "
                 "or \"do: <the owner's step>\"")
+    if not is_none(waits_for := fields.get("waits_for", "")) and not waits.until(waits_for, time.time()):
+        return f"waits_for has the wrong form: {waits.FORM}"
     if role == "research" and fields.get("state", "").startswith("done") and not read_text(os.environ.get("UML_REPORT")).strip():
         return f"state: done without a report — write it to {os.environ.get('UML_REPORT')}"
+    if role == "research" and fields.get("state", "").startswith("done"):
+        roots = [Path(p) for p in (os.environ.get("UML_REPO"), os.environ.get("UML_HUB"), os.getcwd()) if p]
+        if why := problems.of_report(read_text(os.environ.get("UML_REPORT")), lambda name: any((r / name).exists() for r in roots)):
+            return f"the report, {why}"
     if role != "lead" or not fields.get("state", "").startswith("done"):
         return None
     if is_none(fields.get("shipped", "").split("(")[0]) and is_none(fields.get("nothing_to_ship", "")) and not asks:
@@ -95,6 +104,16 @@ def shipped_problem(shipped: str, env) -> str | None:
     if not env.get("UML_HUB"):
         return None
 
+    if folder := env.get("UML_PLAIN"):  # an ordinary folder: its own repository, if there is one, not the workshop's; nothing is merged there
+        try:
+            for sha in commits:
+                if subprocess.run(["git", "-C", folder, "rev-parse", "HEAD"], capture_output=True, timeout=10).returncode == 0 and subprocess.run(
+                        ["git", "-C", folder, "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True, timeout=10).returncode != 0:
+                    return f"shipped: {sha} — there is no such commit in {folder}; the work is in the folder — nothing_to_ship: <why>"
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return None
+
     def git(*args) -> int:
         return subprocess.run(["git", "-C", env.get("UML_REPO") or env["UML_HUB"], *args], capture_output=True, timeout=10).returncode
 
@@ -109,10 +128,10 @@ def shipped_problem(shipped: str, env) -> str | None:
     return None
 
 
-def keep_report(env, message) -> None:
+def keep_report(env, message, transcript=None) -> None:
     if not isinstance(message, str) or not message.strip() or not env.get("UML_RUN"):
         return
-    reports.keep(hooklib.state_dir(env) / "reports" / f"{env['UML_RUN']}.md", message)
+    reports.keep(hooklib.state_dir(env) / "reports" / f"{env['UML_RUN']}.md", "\n\n".join(x for x in (message.strip(), helpers.line(transcript)) if x))
 
 
 def problem(status: str, started: float | None, role: str = "lead", message=None) -> str | None:
@@ -165,7 +184,7 @@ def main() -> int:
     role, message = env["UML_ROLE"], data.get("last_assistant_message")
     if role == "lead" and re.search(r"^\s*state\s*:\s*done", read_text(env.get("UML_STATUS")), re.M):
         try:
-            keep_report(env, message)
+            keep_report(env, message, data.get("transcript_path"))
         except OSError:
             pass
     if data.get("stop_hook_active"):
@@ -179,7 +198,7 @@ def main() -> int:
         print(json.dumps({"decision": "block", "reason": (
             f"Status not accepted: {why}. Rewrite the whole status file as key: value lines — "
             "updated, state: active|idle|blocked|done, needs_owner: none|<decision · options · recommendation>, "
-            "shipped: none|<commit>, nothing_to_ship: <why> (done without a commit), running, next — "
+            "shipped: none|<commit>, nothing_to_ship: <why> (done without a commit), running, next, if you wait: waits_for: <what> until <HH:MM> — "
             "and end the turn.")}, ensure_ascii=False))
     return 0
 

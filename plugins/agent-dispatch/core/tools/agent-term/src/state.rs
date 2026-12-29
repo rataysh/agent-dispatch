@@ -13,6 +13,8 @@ pub struct Agent {
     pub message: String,
     pub updated: u64,
     pub name: String,
+    /// The turn is over; background work or a timer will wake the agent up.
+    pub parked: bool,
     hooked: bool,
     worked: bool,
     board: Board,
@@ -79,6 +81,9 @@ impl Agent {
                 self.wait = None;
             }
             _ => return,
+        }
+        if lead {
+            self.parked = name == "Stop" && will_wake(event);
         }
         (self.name, self.hooked) = ("claude".into(), true);
         self.updated = now;
@@ -156,6 +161,17 @@ mod tests {
         assert_eq!(stop(json!([{"status": "running", "type": "monitor", "command": true}])), Some("working"));
         assert_eq!(stop(json!([{"status": "running", "type": "shell", "command": true}])), Some("working"));
         assert_eq!(stop(json!([{"status": "running"}])), Some("working"));
+    }
+
+    #[test]
+    fn a_turn_over_with_background_work_is_told_from_work() {
+        let stop = json!({"hook_event_name": "Stop", "background_tasks": [{"status": "running", "type": "shell"}]});
+        let mut a = run(&[(1, ev("UserPromptSubmit", "")), (2, stop)]);
+        assert_eq!((a.state, a.parked), (Some("working"), true));
+        a.apply(&json!({"hook_event_name": "PostToolUse", "tool_name": "Bash", "agent_id": "helper"}), 3);
+        assert!(a.parked); // a helper works, the lead still waits
+        a.apply(&ev("UserPromptSubmit", ""), 4);
+        assert_eq!((a.state, a.parked), (Some("working"), false));
     }
 
     fn told(all: &[&str]) -> (Option<&'static str>, String) {

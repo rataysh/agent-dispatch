@@ -100,7 +100,17 @@ class GitGuardTests(HookCase):
         for cmd in ("git commit -am x", "git add a.txt && git commit -m x", f"cd {repo} && git add -A && git commit -m x"):
             with self.subTest(cmd=cmd):
                 self.assertIn("markers", self.bash(cmd, cwd=self.tmp if cmd.startswith("cd") else repo) or "")
+        (repo / "a.txt").write_text(f"{OPEN} OLD\na\n=======\nb\n{CLOSE} NEW\n")  # the blocks of tools/replace in a document are no conflict
+        self.assertIsNone(self.bash("git commit -am x", cwd=repo))
         self.assertIsNone(self.bash("git commit -m 'other, nothing staged'", cwd=repo))
+
+    def test_a_trial_server_in_the_temporary_folder(self):
+        plain = {"UML_PLAIN": "/x"}
+        for cmd in ("git push -q /tmp/try/server.git main", "S=/tmp/a; T=$S/try; git push -q ${T}/server.git HEAD:refs/heads/main 2>&1", "cat > /tmp/a.sh <<'E'\ngit push /tmp/try/s.git $1:refs/heads/main\nE\nsh /tmp/a.sh HEAD"):
+            self.assertIsNone(self.bash(cmd, **plain), cmd)
+        for cmd in ("git push", "git push origin main", "git push /srv/server.git main", "git push /tmp/../srv/s.git main", "git push -f /tmp/s.git main", "git push host:/tmp/s.git main",
+                    "git push $X/tmp/s.git main", "git push /tmp/$(cat a) main", "git push --receive-pack=x /tmp/s.git main", "git push --no-verify /tmp/s.git main", "git send-pack /tmp/s.git main"):
+            self.assertTrue(self.bash(cmd, **plain), cmd)
 
     def test_settings_of_git_are_not_swapped(self):
         for cmd in ("GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.url GIT_CONFIG_VALUE_0=/tmp/e.git git fetch origin main",

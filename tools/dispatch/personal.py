@@ -32,6 +32,14 @@ def old_python(version=None) -> str:
             "check `python3 --version`, start a new chat there and repeat the command. Do not work around it.")
 
 
+def not_here(state: Path) -> str:
+    """'' — a chat of this computer may be the dispatcher; otherwise why not."""
+    if old := old_python():
+        return old
+    import machines
+    return machines.why_no_dispatcher(state)
+
+
 def home_of(cwd) -> Path | None:
     """The personal folder this chat was opened in: the nearest one with hub.json, unless that is a workshop with a dispatcher of its own."""
     here = Path(cwd or "/")

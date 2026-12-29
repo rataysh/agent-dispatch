@@ -225,9 +225,6 @@ class TestWholeWay(td.MergeBase):
         import shutil
         for rel in ("tools/dispatch", "tools/worktree", "tools/worktree-gc", "tools/stack", "work/_template"):
             shutil.copytree(td.REPO / rel, self.repo / rel, dirs_exist_ok=True, ignore=shutil.ignore_patterns("test_*", "__pycache__"))
-        hook = self.repo / "tools/agent-hooks/resources.py"
-        hook.parent.mkdir(parents=True)
-        hook.write_text("")
         (self.repo / "projects/demo-a/PROJECT.md").write_text("---\nkind: web\nchecks: test -f ok.txt\n---\n")
         td.git(self.repo, "add", "-A")
         td.git(self.repo, "commit", "-m", "hub")
@@ -258,7 +255,7 @@ print(json.dumps({{"ok": True, "result": r}}))
 
     def cli(self, *args, code=0):
         env = {"UML_STATE": str(self.paths.state), "AGENT_TERM_BIN": str(self.program), "PATH": "/usr/bin:/bin", "HOME": self.tmp.name,
-               "UML_WORKTREES": str(Path(self.tmp.name) / "copies")}
+               "UML_WORKTREES": str(Path(self.tmp.name) / "copies"), **td.READINGS}
         p = subprocess.run([sys.executable, "-B", str(self.repo / "tools/dispatch/dispatch"), *args], cwd=self.repo,
                            capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, code, p.stdout + p.stderr)

@@ -16,9 +16,9 @@ A place is `<chat>:<line>`, for a subagent `<chat>/<subagent>:<line>`; `show` pr
 
 ## What it reads
 
-`~/.claude/projects/**/*.jsonl` from the workshop's folders: the main copy, its worktrees and the sparse copies folder (`tools/dispatch/workshop.py`). Other projects and the dispatcher's probes (`probe*`) are not opened. The period is by record time. Copies of records in continued chats and repeats of one model reply count once.
+`~/.claude/projects/**/*.jsonl` and `~/.codex/sessions/**/rollout-*.jsonl` (without its reviewer of permissions) from the workshop's folders: the main copy, its worktrees and the sparse copies folder (`tools/dispatch/workshop.py`). Other projects and the dispatcher's probes (`probe*`) are not opened. The period is by record time. Copies of records in continued chats and repeats of one model reply count once.
 
-**The owner's words** are a person's messages without service inserts and free answers to questions. Agents' tasks, notifications, compaction summaries and agents' letters are not. In a lead's chat (begins with "Your brief is in the file") the dispatcher writes, so there are no owner's words there.
+**The owner's words** are a person's messages without service inserts and free answers to questions. Agents' tasks, notifications, compaction summaries and agents' letters are not. In a lead's chat (begins with the words of a start in the workshop's languages, or in any language with the path of a brief, `…/briefs/<run>.md`) the dispatcher writes, so there are no owner's words there.
 
 ## What it marks
 
@@ -39,8 +39,8 @@ Order — lost minutes × weight × (1 + log₂ of the number of chats), no more
 - Idle time between turns: the agent ended its turn and waits for a background task or an answer.
 - Words the owner typed right into a lead's chat: they cannot be told from the dispatcher's.
 - Displeasure without recognisable words; a calm new request sometimes lands in corrections.
-- An error the agent did not notice, and Codex and Antigravity chats.
+- An error the agent did not notice, and Antigravity chats.
 
 Fixes chosen last time are in `<state>/retro/fixes.json`; `scan` prints how many times the sign was met before and after.
 
-Files: `chats.py` (reading), `signs.py` (signs in text), `moments.py` (moments), `spend.py` (spending and wins), `fixes.py`, `report.py` (output), `page.py` (the page), `redact.py` (secrets, e-mail, phones, internal addresses, home folder).
+Files: `chats.py` (reading), `codex.py` (the same for Codex), `signs.py` (signs in text), `moments.py` (moments), `spend.py` (spending and wins), `fixes.py`, `report.py` (output), `page.py` (the page), `redact.py` (secrets, e-mail, phones, internal addresses, home folder).

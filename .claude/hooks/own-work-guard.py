@@ -39,8 +39,6 @@ TAIL = 4_000_000
 EDITS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
 SILENT = {"dispatch", "mktemp", "wait", "[[", "echo", "printf", "date", "true", "false", ":", "test", "[", "sleep", "export", "set", "setopt", "for", "break", "done", "fi", "exit", "pwd"}
 READERS = {"cat", "head", "tail", "sed", "grep", "egrep", "rg", "awk", "cut", "sort", "uniq", "wc", "tr", "jq", "ls", "tee", "mkdir", "touch", "cp", "mv", "rm", "stat", "realpath", "basename", "dirname"}
-PATTERN = {"grep", "egrep", "rg", "sed", "awk", "jq"}  # the first word is what to look for, not a file
-VALUES = {"cut": ("-d", "-f", "-c", "-b"), "sort": ("-k", "-t"), "head": ("-n", "-c"), "tail": ("-n", "-c"), "grep": ("-A", "-B", "-C", "-m"), "egrep": ("-A", "-B", "-C", "-m"), "rg": ("-A", "-B", "-C", "-m", "-g", "-t")}
 GIT = {"status", "log", "add", "commit", "push", "pull", "fetch", "merge-base", "rev-parse", "remote"}
 BRIEF = {"--stat", "--shortstat", "--name-only", "--name-status"}
 CONTENT = re.compile(r"-[pGSLU].*|--unified.*|--patch.*|-u|--full-diff")  # with these `git log` shows the code itself
@@ -93,13 +91,7 @@ def named(word: str, cwd: Path) -> list:
 def read_by(argv: list, args: list, cwd: Path, loops: dict) -> list:
     """What a reading command takes: its files, `< file`, the words of the loop it stands in; None — a name only the shell knows."""
     fed = [w.lstrip("<") or next(iter(argv[i + 1:]), "") for i, w in enumerate(argv) if re.fullmatch(r"<[^<(]*", w)]
-    program, words, skip = os.path.basename(argv[0]), [], False
-    for a in args:
-        if not skip and a and not a.startswith("-"):
-            words.append(a)
-        skip = not skip and a in VALUES.get(program, ())
-    if program in PATTERN and not any(re.match(r"-[A-Za-z]*[ef]$|--(?:regexp|expression|file)\b", a) for a in args):
-        words = words[1:]
+    program, words = os.path.basename(argv[0]), hooklib.operands([argv[0], *args])
     out = []
     for word in ([] if program == "tr" else words) + fed:
         name = VAR.search(os.path.expandvars(word))
@@ -151,7 +143,7 @@ def known(data: dict) -> dict:
     if data["tool_name"] != "Bash" or not isinstance(cmd, str):
         return data
     cmd = re.sub(r"\$\(mktemp\b[^()]*\)", lambda _: "/tmp/new", cmd)
-    cmd = re.sub(r"\$\(python[\d.]* [^()\s]*/tools/dispatch/workshop\.py state\)|\$\{?UML_STATE\}?(?!\w)", lambda _: str(hooklib.state_dir()), cmd)
+    cmd = re.sub(r"\$\(python[\d.]* [^()\s]*/tools/dispatch/workshop\.py state\)|\$(?:UML_STATE(?!\w)|\{UML_STATE(?::?[-=?][^{}]*)?\})", lambda _: str(hooklib.state_dir()), cmd)
     return hooklib.with_values({**data, "tool_input": {**data["tool_input"], "command": cmd}})
 
 
@@ -160,7 +152,7 @@ def looks(data: dict) -> int:
     tool, inp = data["tool_name"], data.get("tool_input") or {}
     if tool == "Bash":
         loops = {}
-        return sum(weight(argv, cwd, loops) for argv, cwd in hooklib.bash_commands(known(data)))
+        return sum(weight(argv, cwd, loops) for argv, cwd in hooklib.bash_commands(known(data), scripts=False))  # a script is one look
     if tool in ("Read", *EDITS):
         path = hooklib.edit_path(data)
         return int(path is not None and not free(path))
@@ -183,12 +175,10 @@ def by_hand(data: dict) -> str | None:
         name = os.path.basename(argv[0])
         if name == "dispatch" and argv[1:2] == ["watch"] and not codex:
             return NO_WATCH
-        for word in hooklib.writes_to(argv):
-            path = Path(os.path.realpath(cwd / os.path.expanduser(os.path.expandvars(word))))
-            if part := hooklib.protected(path, data):
-                return NOT_BY_HAND.format(part)
-            if name in ("rm", "mv") and copies & {path, *path.parents}:
-                return NO_DELETING
+        if part := hooklib.closed_write(argv, cwd, data):
+            return NOT_BY_HAND.format(part)
+        if any(gone and copies & {path, *path.parents} for path, gone in hooklib.touched(argv, cwd)):
+            return NO_DELETING
     return None
 
 

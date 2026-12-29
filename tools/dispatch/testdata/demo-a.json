@@ -10,9 +10,9 @@
         {"script": "deploy.mjs", "folder": "demo-site", "unless": ["--dry-run", "--check"]}
       ]
     },
-    "shelf": {
-      "title": "demo shelf", "phrase": "to the shelf", "words": "(?:video\\s+)?shelf(?:\\.example)?", "object": true, "thing": true,
-      "commands": [{"script": "deploy_shelf.py", "unless": ["--dry-run", "--help", "-h"]}]
+    "kiosk": {
+      "title": "demo kiosk", "phrase": "to the kiosk", "words": "(?:video\\s+)?kiosk(?:\\.example)?", "object": true, "thing": true,
+      "commands": [{"script": "deploy_kiosk.py", "unless": ["--dry-run", "--help", "-h"]}]
     },
     "feed-draft": {
       "title": "draft to the feed", "phrase": "to the feed as a draft",
@@ -22,7 +22,7 @@
     }
   },
   "never": [
-    {"tool": "shipctl", "reads": ["whoami", "r2 object get"], "why": "the demo site goes out only by `npm run site`, the shelf only by `deploy_shelf.py`"},
+    {"tool": "shipctl", "reads": ["whoami", "r2 object get"], "why": "the demo site goes out only by `npm run site`, the kiosk only by `deploy_kiosk.py`"},
     {
       "request": "clips/send/(?:\\w+/)*init\\b", "host": "feed", "table": "feed_sends",
       "code": "\\bfeed\\b[\\s\\S]*(?:\\b(?:send|_call)\\s*\\(|\\bLIMIT\\s*=[^=])",

@@ -32,6 +32,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dispatch_core as core  # noqa: E402
+import heat  # noqa: E402
+import starts  # noqa: E402
 import live_page  # noqa: E402
 import phone  # noqa: E402
 from page_settings import computer, settings  # noqa: E402
@@ -75,7 +77,7 @@ def alive(paths) -> bool:
 
 
 def wanted(paths) -> bool:
-    return os.environ.get("UML_PAGE") != "0" and alive(paths) and settings(paths)["on"]
+    return os.environ.get("UML_PAGE") != "0" and alive(paths) and settings(paths)["on"] and not (paths.state / "helper.json").exists()
 
 
 def ensure(paths) -> None:
@@ -144,7 +146,7 @@ class Server(ThreadingHTTPServer):
             asked, snap = self.seen
             if time.monotonic() - asked > FRESH_SEC or not asked:
                 try:
-                    snap = core.snapshot(self.sh)
+                    snap = core.snapshot(self.sh, self.paths)
                 except core.DispatchError:
                     snap = None
                 self.seen = (time.monotonic(), snap)
@@ -232,7 +234,12 @@ def serve(paths, wait: float = 5.0, every: float = 1.0) -> int:
             trouble.unlink(missing_ok=True)
             core.write_json(live_page.folder(paths) / SERVED, mark(data))
             threading.Thread(target=server.serve_forever, daemon=True).start()
+            looked = -heat.EVERY
             while data["on"] and alive(paths) and made_of(paths) == was and not (native and not switch.in_claude()):
+                if time.monotonic() - looked >= heat.EVERY:  # the watcher sleeps while the dispatcher answers, this one does not
+                    heat.look(paths.state)
+                    starts.ensure(paths)
+                    looked = time.monotonic()
                 time.sleep(every)
             server.shutdown()
             server.server_close()

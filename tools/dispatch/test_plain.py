@@ -1,6 +1,8 @@
 """A project that is an ordinary folder: a snapshot, one agent at a time, the way back."""
 import os
+import re
 import shlex
+import subprocess
 import sys
 import time
 import unittest
@@ -96,6 +98,13 @@ class TestPlain(installed.Installed):
         self.assertEqual(ran.read_text(), "x\n", "the checks ran once")
         self.assertFalse((self.notes / ".git").exists())
         self.assertIn('merge`: it runs `checks`', Path(self.claude_brief()).read_text())
+
+    def test_the_brief_names_the_card_that_is_there(self):
+        text = Path(self.claude_brief()).read_text().split("## The project is an ordinary folder")[1]
+        self.assertIn("stronger than what the brief says", text)
+        command = re.search(r"`(git -C \S+ show \S+)`", text)[1]
+        shown = subprocess.run(["git", "-C", str(self.engine), *shlex.split(command)[3:]], capture_output=True, text=True)
+        self.assertIn("test -f a.txt", shown.stdout, shown.stderr)
 
     def claude_brief(self) -> str:
         return self.start("notes")["brief"]

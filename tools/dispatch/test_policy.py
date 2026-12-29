@@ -66,10 +66,10 @@ class TestApprovals(unittest.TestCase):
         ask = self.ask("merge the demo and publish to the site", go="merge and publish")
         self.assertEqual(policy.approve_from_answer({}, ask, "go"), ["merge", "publish"])
         for text in ("go, but only after I check it", "publish to the site? no", "don't publish to the site yet", "yes, not the site", "ship it when tests pass",
-                     "go ahead with the shelf, leave the site alone", "ok to merge, hold the release", "sure, publish everywhere except the store", "I'd rather not",
+                     "go ahead with the kiosk, leave the site alone", "ok to merge, hold the release", "sure, publish everywhere except the store", "I'd rather not",
                      "go tomorrow", "yes, once I have played it", "yes?", "is it ready to go?", "ok, let me see it first", "go at 18:00", "go on 12/25", "yes, in an hour",
                      "yes, this evening", "yes, with my approval", "ok, none of it", "ok, cancel it", "ok, revert that", "ok, move on", "ok, enough", "ok, take it out", "ok, work on it",
-                     "go on", "yes or no", "yes and no", "yes, send it to me", "yes, show me the build", "yes, I can do it", "ok, is it done", "ok, have you tested it", "yes, just the shelf",
+                     "go on", "yes or no", "yes and no", "yes, send it to me", "yes, show me the build", "yes, I can do it", "ok, is it done", "ok, have you tested it", "yes, just the kiosk",
                      "yes, everything but the site", "ok but fix the button", "yes, fix the button", "ok, I know", "ok, put it away", "yes, as a draft", "go 👎", "yes, release to 10%",
                      "merge conflicts are left", "ok, understood", "go ahead, not", "yes, never", "yes, make it bigger", "ok, let me think", "deploy is broken", "go, dont publish",
                      "release notes are ready", "yes, I want to see it", "ok, forget it", "yes, assuming it works", "ok, stop", "go away", "yes, skip this one", "approved by whom?",

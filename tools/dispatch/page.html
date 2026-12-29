@@ -31,7 +31,8 @@ h2 span { color: var(--soft); font-weight: 400; }
 .from { color: var(--soft); font-size: 15px; }
 h3 { font-size: 20px; line-height: 1.3; margin: 2px 0 0; }
 .card p { margin-top: 8px; }
-.card a { display: inline-block; padding: 10px 0; color: var(--act); font-weight: 600; text-underline-offset: 3px; }
+a { color: var(--act); text-underline-offset: 3px; padding: 4px 0; }
+.look { display: block; width: fit-content; max-width: 100%; padding: 10px 0; font-weight: 600; }
 .card b { display: block; color: var(--soft); font-size: 14px; font-weight: 600; }
 .what { color: var(--soft); font-size: 15px; margin-top: 12px; }
 .copy { width: 100%; margin-top: 4px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--box); white-space: pre-wrap; -webkit-user-select: all; user-select: all; }
@@ -43,6 +44,8 @@ button:active { opacity: .8; }
 button:focus-visible, a:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
 .said { min-height: 0; font-size: 15px; color: var(--ok); font-weight: 600; }
 .said.bad { color: var(--bad); }
+.mac { margin-top: 12px; color: var(--soft); font-size: 15px; }
+.mac.loud { padding: 14px 16px; border-radius: 12px; background: var(--bad); color: var(--bg); font-size: 18px; font-weight: 600; }
 .list { padding: 0 16px; }
 .list > * { padding: 14px 0; border-top: 1px solid var(--line); }
 .list > :first-child { border-top: 0; }
@@ -72,6 +75,37 @@ function el(tag, name, ...inside) {
   if (name) node.className = name;
   node.append(...inside.filter(Boolean));
   return node;
+}
+// An address in a text is pressed, with no bracket or full stop that only stands after it. The same rule as live_page.addresses; only http and https.
+function whole(text) {
+  let open = [], end = 0;
+  for (const sign of text) {
+    if ("([".includes(sign)) open.push(sign);
+    if (")]".includes(sign) && open.pop() !== (sign === ")" ? "(" : "[")) break;
+    end += sign.length;
+  }
+  return text.slice(0, end).replace(/[.,;:!?…'’”*`([]+$/, "");
+}
+function anchor(address, name, look) {
+  let to = null;
+  try { to = new URL(address); } catch { return null; }
+  if (!["http:", "https:"].includes(to.protocol)) return null;
+  const link = el("a", look, name);
+  link.href = to.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+function linked(text) {
+  const out = [];
+  let from = 0;
+  for (const found of String(text || "").matchAll(/https?:\/\/[^\s<>"«»“„]+/gi)) {
+    const address = whole(found[0]), link = anchor(address, address);
+    if (!link) continue;
+    out.push(text.slice(from, found.index), link);
+    from = found.index + address.length;
+  }
+  return [...out, String(text || "").slice(from)];
 }
 const time = (ms, day) => new Date(ms).toLocaleString(labels.lang, day ? { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -127,18 +161,12 @@ function push(text, does, name) {
   button.onclick = () => does(button);
   return button;
 }
-const part = (name, text) => text && el("p", "", el("b", "", name), text);
+const part = (name, text) => text && el("p", "", el("b", "", name), ...linked(text));
 
 function waiting(it) {
   const said = el("p", "said"), box = el("div", "copy");
   said.setAttribute("role", "status");
-  let link = null;
-  if (/^https?:\/\//.test(it.link)) {
-    link = el("a", "", labels.look);
-    link.href = it.link;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-  }
+  const links = it.links.map(one => anchor(one.url, one.name || labels.look, "look"));
   const late = it.until && it.until * 1000 < Date.now();
   const from = el("div", "from", el("span", "kind " + it.kind, labels[it.kind]), [it.n, it.project].filter(Boolean).join(" · "));
   const until = it.until && el("p", late ? "stopped" : "from", late ? labels.late : `${labels.until} ${time(it.until * 1000, true)}`);
@@ -146,7 +174,7 @@ function waiting(it) {
     : still && it.press ? copying(it, it.copy + labels.still_done, true, box, said)
     : it.press ? [push(labels["press_" + it.kind], b => press(it.id, false, b, said)), said, el("p", "leaves", labels["leaves_" + it.kind])]
     : copying(it, it.copy, it.whole, box, said);
-  return el("article", "card", from, el("h3", "", it.title), until, part(labels.why, it.why), part(labels["about_" + it.kind], it.about), link, part(labels.advice, it.advice), ...act);
+  return el("article", "card", from, el("h3", "", ...linked(it.title)), until, part(labels.why, it.why), part(labels["about_" + it.kind], it.about), ...links, part(labels.advice, it.advice), ...act);
 }
 function copying(it, text, whole, box, said) {
   box.textContent = text;
@@ -154,13 +182,19 @@ function copying(it, text, whole, box, said) {
 }
 function closed(it) {
   const said = el("p", "said");
-  return el("div", "back", el("span", "", `${labels.taken_off}: ${it.title}`), said, push(labels.back, b => press(it.id, true, b, said), "quiet"));
+  return el("div", "back", el("span", "", ...linked(`${labels.taken_off}: ${it.title}`)), said, push(labels.back, b => press(it.id, true, b, said), "quiet"));
 }
 function working(it) {
   const how = el("span", it.how === "stopped" ? "stopped" : "", labels[it.how]);
   const today = it.since && new Date(it.since * 1000).toDateString() === new Date().toDateString();
   const since = it.since ? `${labels.since} ${today ? new Date(it.since * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" }) : time(it.since * 1000, true)}` : "";
-  return el("div", "", el("h3", "", it.title), it.about && el("p", "", it.about), ...it.matters.map(m => el("p", "from", (/^\d+$/.test(m.id) ? m.id + " · " : "") + m.title)), el("div", "from", it.project + " · ", how, since && " · " + since));
+  return el("div", "", el("h3", "", ...linked(it.title)), it.about && el("p", "", ...linked(it.about)), ...it.matters.map(m => el("p", "from", ...linked((/^\d+$/.test(m.id) ? m.id + " · " : "") + m.title))), el("div", "from", it.project + " · ", how, since && " · " + since));
+}
+function computer(it) {
+  const hour = at => new Date(at * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" });
+  const parts = [`${labels.mac}: ${labels["load_" + it.load]}`, it.heat && labels["heat_" + it.heat], ...it.running.map(w => `${labels.mac_runs}: ${w.title}`),
+    ...it.waits.map(w => `${labels.mac_waits}: ${w.title}, ${labels["waits_" + w.why]}${w.why === "pause" ? "" : `, ${labels.mac_until} ${hour(w.until)}`}`), ...it.queue.map(w => `${labels.mac_queue}: ${w.title}`)];
+  return el("p", it.loud ? "mac loud" : "mac", (it.loud ? labels.mac_loud + " " : "") + parts.filter(Boolean).join(" · "));
 }
 function section(name, items, make, wrap) {
   const head = el("h2", "", labels[name]);
@@ -177,7 +211,7 @@ function draw(data) {
   document.documentElement.lang = labels.lang;
   document.title = (data.waiting.length ? `(${data.waiting.length}) ` : "") + labels.title;
   $("title").textContent = labels.title;
-  $("main").replaceChildren(section("waiting", data.waiting, waiting), ...data.closed.map(closed), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", text)), "ol"));
+  $("main").replaceChildren(computer(data.machine), section("waiting", data.waiting, waiting), ...data.closed.map(closed), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", ...linked(text))), "ol"));
 }
 function state(lost) {
   document.body.classList.toggle("old", lost);

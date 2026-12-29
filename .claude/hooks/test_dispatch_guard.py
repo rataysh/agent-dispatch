@@ -45,6 +45,32 @@ class DispatchGuardTests(HookCase):
         body = {"tool_name": "Bash", "agent_id": "a1", "tool_input": {"command": f"echo PASS > {s}/validation/r.md"}}
         self.assertIsNone(self.call(body, "lead"), "the validator subagent")
 
+    def runs(self):
+        for name in ("me-1", "other-1"):
+            (self.state / f"runs/{name}.json").write_text("{}")
+
+    def test_files_of_other_agents_and_the_whole_state(self):
+        self.runs()
+        for cmd in ("echo x > $UML_STATE/status/other-1.md", "rm $UML_STATE/reports/other-1.md", "rm $UML_STATE/reports/*.md", "echo x >> $UML_STATE/briefs/other-1.md", "echo x >> $UML_STATE/briefs/me-1.md",
+                    "echo x > $UML_STATE/cleanup.json", "rm -rf $UML_STATE/kept", "rm $UML_STATE/own-work", "rm $UML_STATE/merge.lock", "rm -rf $UML_STATE", "rm -rf $UML_STATE/*", "rm -rf $UML_STATE/status",
+                    "rm -rf $UML_STATE/..", "mv $UML_STATE /var/tmp/x"):
+            with self.subTest(cmd=cmd):
+                self.assertIn("dispatch-guard", self.bash(cmd, UML_RUN="me-1") or "", cmd)
+        for cmd in ("echo x > $UML_STATE/status/me-1.md", "echo x > $UML_STATE/reports/me-1.md", "cp a.png $UML_STATE/reports/pic.png", "echo x > $UML_STATE/reports/me-1-windows.md", "echo x > $UML_STATE/plans/me-1.md",
+                    "rm $UML_STATE/plans/me-*", "echo x > $UML_STATE/problems/2026-12-24-lead-x.md", "cat $UML_STATE/status/other-1.md", "ls $UML_STATE/*", "rm -rf build"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, UML_RUN="me-1"), cmd)
+
+    def test_writes_of_a_program_in_the_command(self):
+        self.runs()
+        for code in ("open('$UML_STATE/runs/me-1.json', 'w').write('{}')", "import os; open(os.environ['UML_STATE'] + '/runs/me-1.json', mode='a')", "from pathlib import Path; p = Path('$UML_STATE') / 'runs' / 'me-1.json'; p.write_text('{}')",
+                     "from pathlib import Path; Path('$UML_STATE/runs/me-1.json').open('w')", "import os; os.remove('$UML_STATE/runs/me-1.json')", "import shutil; shutil.rmtree('$UML_STATE')"):
+            for cmd in (f'python3 -c "{code}"', f"python3 - <<E\n{code}\nE"):
+                with self.subTest(cmd=cmd):
+                    self.assertIn("dispatch-guard", self.bash(cmd, UML_RUN="me-1") or "", cmd)
+        for code in ("print(open('$UML_STATE/runs/me-1.json').read())", "open('$UML_STATE/status/me-1.md', 'w').write('x')", "open('out.txt', 'w')"):
+            self.assertIsNone(self.bash(f'python3 -c "{code}"', UML_RUN="me-1"), code)
+
     def test_strange_input(self):
         self.assert_fails_closed()
 

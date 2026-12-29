@@ -45,11 +45,31 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Read|Grep|Glob|Bash|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" read-guard.py",
+            "timeout": 5
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
             "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" dispatch-guard.py",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" web-guard.py",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "sh \"${UML_HUB:-$(git rev-parse --show-toplevel)}/tools/agent-hooks/hub-hook.sh\" heat-guard.py",
             "timeout": 5
           },
           {

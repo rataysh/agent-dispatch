@@ -27,7 +27,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",
@@ -126,6 +126,11 @@
             "type": "command",
             "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/dispatcher-claim.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python3 -B \"$CLAUDE_PROJECT_DIR/.claude/hooks/card-answer.py\"",
+            "timeout": 10
           }
         ]
       }

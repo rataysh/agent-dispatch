@@ -13,7 +13,7 @@ no keys and caches in git" was only prose. Denied:
 What npx -c, find -exec, xargs, git rebase -x… start is judged the same way (wrappers.py).
 A run whose project lives in another repository (UML_REPO) commits only there. It pushes nothing, its own ``wt/…`` branch neither: a push is
 before the search for secrets, and only ``dispatch merge`` sends after it. The same for an ordinary folder (UML_PLAIN), whatever remotes it
-has. ``gh`` for both does not touch pull requests, releases and settings.
+has; a trial server in the temporary folder, named by its whole path, is not sending. ``gh`` for both does not touch pull requests, releases and settings.
 A researcher (UML_ROLE=research) does not commit, merge or push at all. In the workshop itself a plain push is allowed on purpose, nobody searches it.
 Roles: UML_ROLE (lead, worker) or the chat of dispatcher.json; an ordinary chat passes. The guard failed — denied.
 
@@ -36,7 +36,7 @@ FORBIDDEN = re.compile(rf"(^|/)(Library|Temp|node_modules)/|{KEY_FILES.pattern}"
 # a pull, a rebase and a real merge write over a file git ignores
 CATCH_UP = "bring the server's commits in (first move away local files that git ignores and the server has: `git status --ignored`)"
 GIT_ENV = re.compile(r"(?:^|[\s;&|('\"])GIT_(?:CONFIG\w*|DIR|WORK_TREE)=")  # settings and folders of git past its flags
-MARKER = re.compile(r"^\+(<{7}|>{7}) ", re.M)
+MARKER = re.compile(r"^\+(?:<{7} (?!OLD$)|>{7} (?!NEW$))", re.M)  # OLD and NEW are the blocks of tools/replace, described in its README
 SOURCE = re.compile(r"remote\.origin\.(?:(?:push)?url|fetch)(?:=|$)|url\..*\.(?:push)?insteadof(?:=|$)", re.I)  # where origin leads
 COMMIT_VALUE = "mFCct"  # short flags of `git commit` that take a value
 
@@ -155,6 +155,19 @@ def sends(sub: str, args: list[str]) -> bool:
     return sub in ("push", "send-pack", "http-push") or (sub in ("subtree", "lfs") and "push" in args)
 
 
+def in_temp(path: Path) -> bool:
+    real = Path(os.path.realpath(path))
+    return any(Path(os.path.realpath(t)) in real.parents for t in (tempfile.gettempdir(), "/tmp"))
+
+
+def stays_here(sub: str, args: list[str]) -> bool:
+    """`git push -q /tmp/try/server.git main`: a trial server in the temporary folder, written as a whole path; nothing leaves the computer."""
+    args = hooklib.no_redirects(args)
+    words = [a for a in args if not a.startswith("-")]
+    plain = all(a in ("-q", "-u", "--quiet", "--set-upstream", "--tags", "--all") for a in args if a.startswith("-"))
+    return sub == "push" and plain and bool(words) and words[0].startswith("/") and not re.search(r"[$`*?]", words[0]) and in_temp(Path(words[0]))
+
+
 def foreign_call(argv: list[str], sub: str, args: list[str]) -> str | None:
     """Ways around the names of commands. Catches slips; a determined agent is stopped only by the rules of the server."""
     before = argv[1:len(argv) - len(args) - 1]
@@ -169,8 +182,7 @@ def foreign_problem(sub: str, args: list[str], repo: Path, env) -> str | None:
     """A run of another repository: commits stay in its copy."""
     own, here = Path(os.path.realpath(env["UML_REPO"])), Path(os.path.realpath(repo))
     if sub in WRITES and sub != "push" and here != own and own not in here.parents:
-        temp = [Path(os.path.realpath(t)) for t in (tempfile.gettempdir(), "/tmp")]
-        if not any(t in here.parents for t in temp):
+        if not in_temp(here):
             return f"commit only in {own} in this run: `git -C {own} …`. The other folders of the copy are for reading"
     return None
 
@@ -231,7 +243,7 @@ def decide(data: dict) -> str | None:
             return "do not move origin/main yourself, only origin does: cards and publishing places are read from it. Update: `git fetch origin`"
         if sub == "push" and (why := push_problem(flags)):
             return why
-        if apart and sends(sub, args):
+        if apart and sends(sub, args) and not stays_here(sub, args):
             return NO_PUSH[apart]
         if apart and (why := foreign_call(argv, sub, args)) or apart == "UML_REPO" and (why := foreign_problem(sub, args, repo, os.environ)):
             return why

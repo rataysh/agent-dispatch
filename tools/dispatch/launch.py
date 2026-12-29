@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from cards import always_writable, default_scope, in_scope
+from cards import always_writable, default_scope, in_scope, is_new
 from policy import Refused
 
 
@@ -15,7 +15,7 @@ def require_scope(scope: list[str], project: str, card: dict, parent: dict | Non
     if parent:
         limits.append((f"the scope of run {parent['run_id']}", parent["scope_paths"]))
     for name, allowed in limits:
-        wide = [p for p in scope if not in_scope(p, allowed, always_writable(home))]
+        wide = [p for p in scope if not in_scope(p, allowed, always_writable(home)) and not is_new(p, (parent or {}).get("new_in"))]
         if wide:
             raise Refused(f"--scope is wider than {name} ({', '.join(allowed)}): {', '.join(wide)}. If the task needs it — a run for the "
                           "other project (shared things — hub), or the dispatcher starts it with --outside \"<why>\"")

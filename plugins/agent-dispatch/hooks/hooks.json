@@ -1,4 +1,7 @@
 {
+  "modules": [
+    "./idle.ts"
+  ],
   "hooks": {
     "SessionStart": [
       {
@@ -35,7 +38,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|Monitor",
         "hooks": [
           {
             "type": "command",

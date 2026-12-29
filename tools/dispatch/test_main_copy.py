@@ -14,7 +14,7 @@ class MainCopy(td.MergeBase):
     def setUp(self):
         super().setUp()
         for rel, text in (("projects/demo-a/PROJECT.md", "---\nkind: unity\nchecks: test -f ok.txt\nworkspace: main\n---\n"),
-                          ("tools/dispatch/agent-settings.json", "{}"), ("tools/agent-hooks/resources.py", ""),
+                          ("tools/dispatch/agent-settings.json", "{}"),
                           ("tools/worktree/new", "")):
             path = self.repo / rel
             path.parent.mkdir(parents=True, exist_ok=True)

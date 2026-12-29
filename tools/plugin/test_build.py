@@ -79,6 +79,19 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(build.main([str(dest)]), 0)
             self.assertIn("# a fix", ours())
 
+    def test_an_older_catalogue_in_dist_is_named(self):
+        """0.7.2 was built here only, and the plugin installed from dist/ went on updating to 0.7.0: nobody was told."""
+        repo = self.root / "source"
+        self.assertEqual(build.behind(repo), "", "no dist, nothing to say")
+        manifest = repo / "dist/plugins/agent-dispatch/.claude-plugin/plugin.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"version": "0.0.1"}')
+        said = build.behind(repo)
+        self.assertIn("0.0.1", said)
+        self.assertIn("build.py dist", said)
+        manifest.write_text((build.PARTS / "plugin.json.in").read_text())
+        self.assertEqual(build.behind(repo), "")
+
     def test_every_version_is_in_the_changelog(self):
         version = json.loads((build.PARTS / "plugin.json.in").read_text())["version"]
         self.assertIn(f"\n## {version}\n", (build.REPO / "CHANGELOG.md").read_text())
@@ -143,6 +156,26 @@ class PluginTests(unittest.TestCase):
         self.assertIn("The command:", self.hook("start", state=state, session_id="S1", source="compact").stdout)
         (state / "off").write_text("")
         self.assertEqual(self.hook(*guards, state=state, session_id="S1", **push).stdout, "")
+
+    def test_an_answer_copied_from_the_page_takes_its_card_off(self):
+        """In the dispatcher's chat only, without the word "dispatch" in the message, and beside the words of an appointment."""
+        state = self.root / "cards/state"
+        state.parent.mkdir()
+        self.hook("prompt", state=state, session_id="S1", prompt="/agent-dispatch:dispatch")
+        words = state / "page/words.json"
+        words.parent.mkdir(mode=0o700, exist_ok=True)
+        card = json.dumps({"notes": {"door": {"title": "Paint for the «front» door", "kind": "decide", "free": True}}})
+        answer = ".«Paint for the «front» door»: blue"
+        for session, prompt, off, hears, left in (("S2", answer, False, "", True), ("S1", "what is next?", False, "", True), ("S1", answer, True, "", True), ("S1", answer, False, "--for door", False),
+                                                  ("S1", f"/agent-dispatch:dispatch\n{answer}", False, "This chat is the dispatcher", False)):
+            with self.subTest(session=session, prompt=prompt, off=off):
+                words.write_text(card)
+                (state / "off").write_text("") if off else (state / "off").unlink(missing_ok=True)
+                said = self.hook("prompt", state=state, session_id=session, prompt=prompt)
+                self.assertEqual((said.returncode, said.stderr), (0, ""))
+                self.assertIn(hears, json.loads(said.stdout)["hookSpecificOutput"]["additionalContext"] if hears else said.stdout)
+                self.assertEqual(bool(hears), bool(said.stdout))
+                self.assertEqual("door" in json.loads(words.read_text())["notes"], left)
 
     def test_the_dispatcher_hands_over_after_a_quick_look(self):
         """Through the plugin's own hook.sh and every row of its hooks.json that has the guard."""

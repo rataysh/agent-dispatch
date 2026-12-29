@@ -1,9 +1,11 @@
 """Starting any model one way: the command and rights of Codex and Antigravity, a researcher, an end without the agent's own state."""
 import json
+import os
 import shlex
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents  # noqa: E402
@@ -34,6 +36,21 @@ class TestCommands(Start):
         self.assertEqual((run["agent"], run["model"], run["effort"]), ("claude", "opus", "medium"))
         self.assertIn("--model opus --effort medium", cmd)
         self.assertNotIn("not Claude Code", Path(run["brief"]).read_text())
+
+    def test_an_idle_talk_is_compacted_before_its_cache_expires(self):
+        """Claude Code only, every role; the number the person has set stays."""
+        name = agents.own_settings.IDLE[0]
+        for no, (own, expected) in enumerate(((None, "100000"), ("", "100000"), ("150000", "150000"))):
+            with mock.patch.dict(os.environ):
+                os.environ.pop(name, None)
+                if own is not None:
+                    os.environ[name] = own
+                for role in agents.ROLES:
+                    task = {"scope": f"projects/demo-a/{no}", "done": "a test"} if role == "worker" else {}
+                    _, _, argv = self.launch("claude", role, **task)
+                    self.assertIn(f"{name}={expected}", argv[:argv.index("claude")], (own, role))
+                for agent in ("codex", "antigravity"):
+                    self.assertNotIn(name, self.launch(agent)[1], (own, agent))
 
     def test_no_program_gets_full_access(self):
         for agent in agents.DEFAULTS:
@@ -123,6 +140,20 @@ class TestResearch(Start):
         rights = next(w for w in argv if w.startswith("permissions.reader="))
         for path, how in ((self.paths.state / "copies", "deny"), (self.copy, "write"), (self.paths.state / "clones", "deny"), (self.paths.state / "clones/x/.git", "read")):
             self.assertIn(f'"{path}"="{how}"', rights)
+
+    def test_codex_may_read_what_its_brief_names(self):
+        """A lead asks another model to look at its plan: the plan lies in the closed state folder."""
+        (self.paths.state / "plans").mkdir(parents=True, exist_ok=True)
+        plan, other = self.paths.state / "plans/one.md", self.paths.state / "plans/two.md"
+        for p in (plan, other):
+            p.write_text("x")
+        self.task.write_text(f"Read the plan `{plan}`. The state folder is {self.paths.state}, the home is {Path.home()}.")
+        _, _, argv = self.launch("codex", "research")
+        rights = next(w for w in argv if w.startswith("permissions.reader="))
+        self.assertIn(f'"{plan}"="read"', rights)
+        self.assertIn(f'"{self.paths.state / "plans"}"="deny"', rights)
+        for closed in (other, self.paths.state, Path.home()):
+            self.assertNotIn(f'"{closed}"="read"', rights)
 
     def test_antigravity_stays_in_the_sandbox(self):
         run, _, argv = self.launch("antigravity", "research")

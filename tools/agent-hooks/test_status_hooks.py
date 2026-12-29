@@ -102,6 +102,23 @@ class StatusGateTests(unittest.TestCase):
         self.env['UML_HUB'] = str(self.tmp / 'gone')
         self.assertIsNone(say('deadbee'))
 
+    def test_shipped_of_an_ordinary_folder_is_looked_up_there(self):
+        folder, workshop = self.tmp / 'notes', self.tmp / 'workshop'
+        shas = []
+        for repo in (folder, workshop):
+            repo.mkdir()
+            git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', '-C', str(repo), *a],
+                                            check=True, capture_output=True, text=True).stdout.strip()
+            git('init', '-b', 'main')
+            git('commit', '--allow-empty', '-m', repo.name)
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            shas.append(git('rev-parse', 'HEAD')[:10])
+        self.env.update(UML_HUB=str(workshop), UML_PLAIN=str(folder))
+        self.assertIsNone(self.finish(f'state: done\nnext: none\nshipped: {shas[0]}\n'))
+        self.assertIn(str(folder), self.finish(f'state: done\nnext: none\nshipped: {shas[1]}\n') or '')
+        self.env['UML_PLAIN'] = str(self.tmp)  # no git there: nothing to compare with
+        self.assertIsNone(self.finish('state: done\nnext: none\nshipped: 1a2b3c4\n'))
+
     def test_done_message_names_the_unchecked_and_is_kept(self):
         done = 'state: done\nnext: none\nshipped: 1a2b3c4\n'
         self.assertIn('not verified', self.finish(done, 'All done.'))

@@ -94,7 +94,7 @@ def find(text: str, names: str = "") -> Found:
             if good and name not in (*good, *book.families) and (said.either.search(text) or "/" in gap or not (also or said.next.fullmatch(gap))):
                 unclear = True  # a second place only as a list: "to the site and the feed"
             if any(book.flag(n, "thing") for n in (name, *good)) and good not in ([], [name]) and not said.also.match(gap):
-                unclear = True  # "the shelf to the site": one place in two words, not two
+                unclear = True  # "the kiosk to the site": one place in two words, not two
             last = m.end()
             if name in book.families:
                 other.add(name)

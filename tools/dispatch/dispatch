@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""dispatch — the hub's dispatcher: start, status, inbox, answer, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, page, note, next, connect, on, off. See README.md."""
+"""dispatch — the hub's dispatcher: start, queue, machines, scope, status, inbox, answer, close, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, tokens, page, note, next, connect, on, off. See README.md."""
 import argparse
+import datetime as dt
 import os
 import sys
 import tarfile
@@ -10,20 +11,29 @@ if sys.version_info < (3, 10) or not hasattr(tarfile, "data_filter"):
     sys.exit(f"dispatch: Python 3.12 or newer is needed (or a fresh release of 3.10, 3.11), this is {sys.version.split()[0]} ({sys.executable})")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import asks  # noqa: E402
+import assist  # noqa: E402
 import backlog  # noqa: E402
 import cleanup  # noqa: E402
 import codex_wake  # noqa: E402
 import address  # noqa: E402
 import connect  # noqa: E402
 import engine  # noqa: E402
+import joining  # noqa: E402
 import live_page  # noqa: E402
 import page_mode  # noqa: E402
 import page_server  # noqa: E402
 import page_settings  # noqa: E402
 import page_words  # noqa: E402
+import starts  # noqa: E402
 import switch  # noqa: E402
+import tokens  # noqa: E402
 import undo  # noqa: E402
+import machines  # noqa: E402
 import matters  # noqa: E402
+import orders  # noqa: E402
+import reach  # noqa: E402
+import replies  # noqa: E402
 import wishes  # noqa: E402
 import dispatch_core as core  # noqa: E402
 
@@ -44,9 +54,23 @@ def main(argv=None) -> int:
     s.add_argument("--scope", help="where the run may write: paths from the hub root, separated by commas (scope-guard hook, merge)")
     s.add_argument("--done", help="the criterion of done ({{done}} of the template); a worker must have --scope and --done")
     s.add_argument("--outside", metavar="WHY", help="a scope wider than the project's card — only the dispatcher")
+    s.add_argument("--add", action="append", default=[], metavar="PATH", help="the run may write there too: a project of the same repository or a path from the root of the copy")
+    s.add_argument("--only-read", action="append", default=[], metavar="PATH", help="the task names it, but nothing is changed there; all — everything it names")
+    s.add_argument("--new-project", action="store_true", help="the task makes a new project: it may write in folders of projects that are not there yet")
     s.add_argument("--show-first", metavar="WORDS", help="the owner said \"show me first\": do not merge until their \"go\"")
     s.add_argument("--request", type=int, metavar="N", help="number of the owner's request this run does")
-    s.add_argument("--for", dest="matters", action="append", default=[], metavar="CARD", help="the question's number or the card this run does: it moves to \"In work\"; none — none of the open ones")
+    s.add_argument("--for", dest="matters", action="append", default=[], metavar="CARD", help="the question's number or the card this run does: it moves to \"In progress\"; none — none of the open ones")
+    s.add_argument("--on", metavar="COMPUTER", help="which computer runs it: a helper's name or \"here\"; without it — this one, and when it is busy a helper that is free")
+    s.add_argument("--heavy", action="store_true", help="the task is mostly heavy work (a render, a Unity build): the heavy place is taken here — it goes to a helper whose place is free")
+    s.add_argument("--queued", type=int, help=argparse.SUPPRESS)  # starts.py: this start comes from the queue
+    s = sub.add_parser("queue", help="starts that wait until the computer is free or has cooled down; they begin by themselves")
+    s.add_argument("--drop", type=int, metavar="N", help="take this start out of the queue")
+    s = sub.add_parser("machines", help="two computers with one dispatcher (MACHINES.md): show; add, remove — on the main one; join, leave — on the helper; check — is this computer ready for a move, only looks")
+    s.add_argument("what", nargs="?", default="show", choices=("show", "add", "remove", "join", "leave", "check"))
+    s.add_argument("--name", help="the helper's name")
+    s.add_argument("--key", metavar="FILE", help="add — its public key; join — its private key, by default " + joining.USUAL_KEY)
+    s.add_argument("--to", action="append", default=[], metavar="USER@ADDRESS", help="join: the main computer; again — another address of it")
+    s.add_argument("--force", action="store_true", help="remove: that computer is gone for good, with the agents on it")
     s = sub.add_parser("request", help="the owner's requests without an outcome: words record, a number with an outcome closes, nothing lists")
     s.add_argument("text", nargs="*", help="the owner's words; with an outcome — the request number")
     how = s.add_mutually_exclusive_group()
@@ -56,12 +80,19 @@ def main(argv=None) -> int:
     s = sub.add_parser("show-first", help="the same for a run already going: the owner's words \"show me first\"")
     s.add_argument("run")
     s.add_argument("text", nargs="+", help="the owner's words")
+    s = sub.add_parser("scope", help="a running agent may write in one more folder; only the dispatcher")
+    s.add_argument("run")
+    s.add_argument("--add", action="append", required=True, metavar="PATH", help="a project of the same repository or a path from the root of the copy")
+    s.add_argument("why", nargs="+")
     s = sub.add_parser("status", help="a line for every run")
     s.add_argument("--all", action="store_true", help="finished ones too")
     sub.add_parser("inbox", help="the block \"Waiting for you\"")
     s = sub.add_parser("answer", help="the owner's answer to a question by its number")
     s.add_argument("n", type=int)
     s.add_argument("text", nargs="+")
+    s = sub.add_parser("close", help="an answered question whose agent is gone: there is nothing more to do about it")
+    s.add_argument("n", type=int)
+    s.add_argument("why", nargs="+")
     s = sub.add_parser("approve", help="the owner's consent in their words, without a question number")
     s.add_argument("run")
     s.add_argument("kind", choices=core.policy.KINDS)
@@ -97,6 +128,14 @@ def main(argv=None) -> int:
     sub.add_parser("recover", help="compare the runs with the live terminals")
     s = sub.add_parser("backlog", help="items of docs/backlog.md of all projects and the hub, in short; read only")
     s.add_argument("project", nargs="?", help="one project (hub — the hub itself)")
+    s = sub.add_parser("tokens", help="how many tokens were spent on this computer, by day and model or by run: only sums, no texts and no names of chats")
+    how = s.add_mutually_exclusive_group()
+    how.add_argument("--by-run", action="store_true", help="the dispatcher, every lead with its helpers, all other chats in one line")
+    how.add_argument("--pauses", action="store_true", help="what was written to the prompt cache again, by role, by the pause before it, by the size of the talk and by the reason; Claude Code only")
+    s.add_argument("--days", type=int, help="the last N days, today included; by default 30")
+    s.add_argument("--since", type=dt.date.fromisoformat, metavar="YYYY-MM-DD")
+    s.add_argument("--until", type=dt.date.fromisoformat, metavar="YYYY-MM-DD")
+    s.add_argument("--json", action="store_true")
     s = sub.add_parser("page", help="the live page: what waits for the person, what is being done, what is next; prints its mode and link")
     s.add_argument("--mode", choices=page_settings.MODES, help="; ".join(f"{m} — {w}" for m, w in page_mode.WHAT.items()) + ". By default local")
     s.add_argument("--network", choices=("on", "off"), help="in the mode local: on — also for a phone in the same home network, over plain http")
@@ -112,12 +151,14 @@ def main(argv=None) -> int:
     s = sub.add_parser("note", help="plain words on the page for a question (number), a run (name) or an item of your own (a short name)")
     s.add_argument("key")
     s.add_argument("--kind", choices=live_page.KINDS, help="decide — an answer is needed; do — a step of the person; rate — look and judge; read — a report, closed by a press")
-    for flag, word in (("title", "what it is"), ("why", "why it is here, for one who does not remember the talk"), ("about", "what to do; for a decision — what happens after a yes"), ("link", "where to look"), ("advice", "what you recommend"), ("answer", "the ready answer the person copies"),
+    for flag, word in (("title", "what it is"), ("why", "why it is here, for one who does not remember the talk"), ("about", "what to do; for a decision — what happens after a yes"), ("advice", "what you recommend"), ("answer", "the ready answer the person copies"),
                        ("until", "a date or \"date time\" after which the card is out of date")):
         s.add_argument(f"--{flag}", help=word)
-    s.add_argument("--in-work", metavar="RUN", help="this run already does it: the card moves to \"In work\"")
+    s.add_argument("--link", action="append", metavar="[NAME ]ADDRESS", help="where to look; several things — one --link for each, with a short name: --link \"Snake https://game.example/\" --link \"Tetris https://game.example/\". All are replaced together")
+    s.add_argument("--in-work", metavar="RUN", help="this run already does it: the card moves to \"In progress\"")
     s.add_argument("--separate", action="store_true", help="not the same thing as the card it was refused for")
-    s.add_argument("--drop", action="store_true", help="take these words, or an item of your own, off the page")
+    s.add_argument("--drop", action="store_true", help="take these words, or an item of your own, off the page; an answered card — there is nothing more to do")
+    s.add_argument("--back", action="store_true", help="the person's message was no answer to this card: it waits for them again")
     s = sub.add_parser("next", help="the next steps on the page: 1-5 texts replace the list; nothing prints it")
     s.add_argument("steps", nargs="*")
     s.add_argument("--clear", action="store_true")
@@ -135,6 +176,7 @@ def main(argv=None) -> int:
 
     sh, paths = core.Shell(), core.Paths()
     try:
+        joining.require_main(a.cmd, paths.state)
         core.require_dispatcher(a.cmd, vars(a), paths)
         if a.cmd not in switch.WHILE_OFF:
             core.require_on(paths)
@@ -146,18 +188,45 @@ def main(argv=None) -> int:
             if a.request is not None:
                 wishes.require(wishes.load(paths), a.request)
             found = matters.chosen(paths, a.project, a.matters)
-            r = core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
-                               a.outside, agent=a.agent, model=a.model, effort=a.effort, show_first=a.show_first)
-            print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}")
+            sh.waited = starts.waited(paths, a.queued) if a.queued else 0
+            try:
+                more = {k: getattr(a, k) for k in ("agent", "model", "effort", "show_first", "add", "only_read", "new_project")}
+                want = {"project": a.project, "role": a.role, "base": a.base, "agent": a.agent, "heavy": a.heavy, "by_agent": bool(os.environ.get("UML_ROLE"))}
+                helpers = a.on or machines.names(paths.state)
+                there = machines.choose(paths, want, a.on, bool(helpers) and sh.may_start(paths.state).go and not (a.heavy and not machines.heavy_here(paths.state))) if helpers else None
+                r = orders.start(paths, there, {**{k: getattr(a, k) for k in ("project", "title", "role", "scope", "done", "outside")}, **more, "task": Path(a.task_file).read_text()}, named=bool(a.on)) if there else core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
+                                   a.outside, **more)
+            except core.NotNow as e:
+                if a.queued:
+                    return starts.machine.LATER
+                asked = [] if a.matters or os.environ.get("UML_ROLE") else ["--for", matters.NONE]  # the question which card it is for is answered now
+                it = starts.put(paths, [*(sys.argv[1:] if argv is None else argv), *asked], Path(a.task_file).read_text(), str(e), a.project, a.title, a.role, [m["id"] for m in found])
+                starts.ensure(paths)
+                print(f"{'already in the queue' if it.get('again') else 'queued'}: start {it['n']} · {a.project} · {a.title} · {e}. It begins by itself, nothing more to do; `dispatch queue` shows it, `dispatch queue --drop {it['n']}` takes it away")
+                return 0
+            print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}" + (f" · on {r['machine']}" if r.get("machine") else ""))
+            if r.get("scope_outside") and not a.outside:
+                print(f"it may write in: {r.get('scope') or ', '.join(r['scope_paths'])}")
             for line in matters.take(paths, r["run_id"], found):
                 print(line)
             if a.request is not None:
                 print(wishes.close(paths, a.request, "started", r["run_id"]))
             for line in codex_wake.lines(paths):
                 print(line)
+        elif a.cmd == "queue":
+            if a.drop is not None:
+                print(starts.drop(paths, a.drop))
+            else:
+                starts.ensure(paths)
+                print("\n".join(starts.lines(paths)) or "No start waits.")
+        elif a.cmd == "machines":
+            print("\n".join(joining.command(paths, a)))
+        elif a.cmd == "scope":
+            print(reach.widen(sh, paths, a.run, a.add, " ".join(a.why)))
         elif a.cmd == "request":
             print(wishes.command(paths, " ".join(a.text), a.started, next((o for o in ("backlog", "refused", "done") if getattr(a, o)), None)))
         elif a.cmd == "status":
+            starts.ensure(paths)
             print("\n".join(core.cmd_status(sh, paths, a.all) + codex_wake.lines(paths)))
         elif a.cmd == "inbox":
             print("\n".join(core.cmd_inbox(paths)))
@@ -166,9 +235,11 @@ def main(argv=None) -> int:
             if it.get("delivered", True):
                 print(f"the answer to {it['n']} is passed to {it['run']}, the number is closed")
             else:
-                print(f"the answer to {it['n']} is recorded, the number is closed; {it['run']} is finished — no terminal, not delivered")
+                print(f"the answer to {it['n']} is recorded, the number is closed; {it['run']} is finished, the answer is not delivered: {it['start']}")
             if it.get("no_consent"):
                 print(it["no_consent"])
+        elif a.cmd == "close":
+            print(asks.close(paths, a.n, " ".join(a.why)))
         elif a.cmd == "approve":
             places = core.cmd_approve(paths, a.run, a.kind, " ".join(a.text), a.to)
             print(f"consent recorded: {a.run} · {a.kind}" + (f" → {', '.join(places)}" if places else ""))
@@ -210,10 +281,10 @@ def main(argv=None) -> int:
             print("\n".join(core.cmd_recover(sh, paths)))
         elif a.cmd == "page":
             print(page_words.as_json(sh, paths) if a.json else "\n".join(page_mode.command(paths, a.mode, a.network, a.labels, a.new_link, a.port, a.power, a.published, a.also, sh)))
-        elif a.cmd == "note" and a.in_work:
-            if a.drop or a.separate or any(getattr(a, k) is not None for k in ("kind", "title", "why", "about", "link", "advice", "answer", "until")):
-                raise core.DispatchError("--in-work: alone, the run has its own words")
-            print("\n".join(matters.move(paths, a.key, a.in_work)))
+        elif a.cmd == "note" and (a.in_work or a.back):
+            if a.drop or (a.in_work and a.back) or a.separate or any(getattr(a, k) is not None for k in ("kind", "title", "why", "about", "link", "advice", "answer", "until")):
+                raise core.DispatchError("--back: alone, the card comes back as it was" if a.back else "--in-work: alone, the run has its own words")
+            print(replies.back(paths, a.key) if a.back else "\n".join(matters.move(paths, a.key, a.in_work)))
         elif a.cmd == "note":
             print(page_words.note(paths, a.key, a.drop, a.separate, kind=a.kind, until=a.until, title=a.title, why=a.why, about=a.about, link=a.link, advice=a.advice, answer=a.answer))
         elif a.cmd == "next":
@@ -222,9 +293,12 @@ def main(argv=None) -> int:
             print("\n".join(undo.cmd_undo(sh, paths, a.run, a.apply)))
         elif a.cmd == "connect":
             print("\n".join(connect.connect(paths, a.folder, a.name, a.own, a.checks)))
+        elif a.cmd == "tokens":
+            print(tokens.command(a.days, a.since, a.until, a.json, paths.state if a.by_run or a.pauses else None, a.pauses))
         elif a.cmd in ("on", "off"):
             print("\n".join(switch.command(sh, paths, a.cmd == "on")))
             codex_wake.keep(paths)  # after `on`; switched off, it does nothing
+            assist.ensure(paths)
         elif a.cmd == "backlog":
             try:
                 print("\n".join(backlog.summary(sh, core.HUB, a.project)))

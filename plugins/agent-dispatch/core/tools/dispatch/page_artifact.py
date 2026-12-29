@@ -54,7 +54,9 @@ def shown(paths, snap: dict | None, now: float) -> dict:
 def print_of(view: dict) -> str:
     """Changes when the person would read something else: not with the time, nor when an agent pauses and goes on."""
     work = [{**{k: v for k, v in it.items() if k != "how"}, "stopped": it["how"] == "stopped"} for it in view["working"]]
-    return hashlib.sha256(json.dumps([view["labels"], view["waiting"], work, view["next"]], sort_keys=True).encode()).hexdigest()
+    mac = view["machine"]
+    mac = [mac["heat"] if mac["heat"] not in ("normal", "unknown") else "", [w["title"] for w in mac["waits"] + mac["queue"]]]  # not the load and what runs: they change all day
+    return hashlib.sha256(json.dumps([view["labels"], view["waiting"], work, view["next"], mac], sort_keys=True).encode()).hexdigest()
 
 
 def page(view: dict) -> str:
@@ -73,9 +75,9 @@ def make(paths, view: dict) -> Path:
     return where / FILE
 
 
-def look(sh) -> dict | None:
+def look(sh, paths) -> dict | None:
     try:
-        return core.snapshot(sh)
+        return core.snapshot(sh, paths)
     except core.DispatchError:
         return None
 
@@ -84,7 +86,7 @@ def how(sh, paths) -> list[str]:
     """For `dispatch page` in this mode: a fresh file, and what the dispatcher does with it."""
     if why := nowhere(paths):
         return [f"The copy on claude.ai is not updated any more: {why}"]
-    view = shown(paths, look(sh), time.time())
+    view = shown(paths, look(sh, paths), time.time())
     made, said = make(paths, view), record(paths)
     if said.get("link") and said.get("out") == said["made"]:
         return [f"On the phone, signed in to claude.ai: {said['link']}", f"It is up to date. {PRICE}"]
@@ -128,7 +130,7 @@ def status(sh, paths) -> list[str]:
         return []
     if why := nowhere(paths):
         return [f"The copy of the page on claude.ai is not updated any more: {why}"]
-    if not behind(paths, look(sh), time.time()):
+    if not behind(paths, look(sh, paths), time.time()):
         return []
     return ["The page on claude.ai is out of date: `dispatch page` says how to publish it. Do it last, when the cards and next steps are in order"]
 

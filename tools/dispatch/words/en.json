@@ -108,7 +108,7 @@
   "work": [
     "about|what|which|alone|games|need|needed|above|accounts?|achievements?|across|adds?|added|adding|ads?|align\\w*|android|animat\\w+|api|arrows?|art|assets?|audio|backgrounds?|backups?|badges?|balance|banners?|bars?|battle|beats?|benchmarks?|better|between|bigger|black|blue|boards?|bonus\\w*|boss\\w*|bots?|branch|brighter|browser|bugs?|buttons?|cameras?|cards?|catalogs?|chapters?|characters?|checks|cleanup|clear|clips?|code|coins?|colou?rs?|combos?|config|controls?|copy|corners?|counters?|crash\\w*|css|cup|cut|dark|data|day|debug|default|demos?|design|desktop|details?|devices?|dialogs?|difficulty|dispatcher|docs?|documentation|doors?|easier|easy|edges?|editor|effects?|enem(?:y|ies)|energy|engine|english|errors?|events?|extra",
     "faster|feedback|feeds?|fields?|files?|fix|fixed|fixes|fixing|flow|folders?|fonts?|footer|formats?|forms?|found|fps|frames?|full|gameplay|garden|gates?|german|gestures?|glitch\\w*|gold|graphics|green|grid|guards?|guides?|half|header|health|heroes|hero|hints?|home|hooks?|hud|icons?|images?|improve\\w*|input|install\\w*|ios|iphone|issues?|items?|jumps?|keys?|labels?|lags?|landing|layouts?|leaderboards?|levels?|libraries|library|lights?|lines?|links?|lists?|load\\w*|local|login|logos?|logs?|loop|main|maps?|measured|measurements?|memory|menus?|messages?|metrics?|mobile|modes?|models?|modules?|monsters?|motion|mouse|movement|music|names?|navigation|notes?|numbers?|objects?|offline|opens?|options?|orders?|out|outlines?|over|pages?|palette|panels?|parser|parts?|passed|passes|paths?|performance|phones?|physics|pictures?|pixels?|places?|planets?|played|player|playable|playtest\\w*|points?|portraits?|position|prices?|profiles?|progress|production|project|prototype|puzzles?|quality|race|races|racing|rain|ranking",
-    "readme|records?|red|redesign\\w*|refactor\\w*|rename\\w*|renders?|rendering|repairs?|replays?|reports?|repository|rest|results?|rewards?|rounds?|rules?|same|saves?|saving|scales?|scenes?|scores?|scoring|screens?|scripts?|scroll\\w*|seasons?|sections?|server|session|settings?|shadows?|shaders?|shapes?|sheets?|shop|shorter|shown|side|size|skins?|smaller|smooth|smoother|snow|sounds?|spac(?:e|ing)|speed|sprites?|stable|stages?|stars?|start|starts|state|stats|statistics|status|steps?|storm|style|styles|suite|support|swipes?|tabs?|tasks?|template|tests|texts?|textures?|themes?|tiles?|timer|titles?|tools?|top|touch|towers?|translations?|tutorials?|typos?|ui|under|unit|unity|upgrades?|validation|visuals?|volume|wall|walls|water|waves?|weapons?|web|wheel|white|widgets?|width|window|words?|workshop|worlds?|site|website|store|shelf"
+    "readme|records?|red|redesign\\w*|refactor\\w*|rename\\w*|renders?|rendering|repairs?|replays?|reports?|repository|rest|results?|rewards?|rounds?|rules?|same|saves?|saving|scales?|scenes?|scores?|scoring|screens?|scripts?|scroll\\w*|seasons?|sections?|server|session|settings?|shadows?|shaders?|shapes?|sheets?|shop|shorter|shown|side|size|skins?|smaller|smooth|smoother|snow|sounds?|spac(?:e|ing)|speed|sprites?|stable|stages?|stars?|start|starts|state|stats|statistics|status|steps?|storm|style|styles|suite|support|swipes?|tabs?|tasks?|template|tests|texts?|textures?|themes?|tiles?|timer|titles?|tools?|top|touch|towers?|translations?|tutorials?|typos?|ui|under|unit|unity|upgrades?|validation|visuals?|volume|wall|walls|water|waves?|weapons?|web|wheel|white|widgets?|width|window|words?|workshop|worlds?|site|website|store|kiosk"
   ],
   "owner_step": [
     "do"
@@ -121,6 +121,12 @@
   ],
   "none": [
     "none|no|nothing"
+  ],
+  "new_project": [
+    "(?<!\\w)(?:a|\\d+|\\d+\\s*[-–]\\s*\\d+|several|some|make|build|create|the|three|two|four|five)\\s+(?:(?:brand[ -])?new)\\s+(?:[\\w-]+\\s+)?(?:games?|projects?|apps?)(?!\\w)"
+  ],
+  "to_dispatcher": [
+    "(?:for|to)\\s+the\\s+dispatcher(?!\\w)"
   ],
   "claim": [
     "(?:(?:ok|okay|so|well|all\\s+right|alright|please)[\\s,]+)?(?:now\\s+|from\\s+now\\s+on\\s+)?(?:you(?:\\s+are|['’]?re)\\s+(?:now\\s+)?(?:the|my|our)\\s+dispatcher|(?:be|become)\\s+(?:the|my|our)\\s+dispatcher|(?:take|assume)\\s+(?:on\\s+)?the\\s+(?:dispatcher\\s+role|role\\s+of\\s+(?:the\\s+)?dispatcher))"

@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import places  # noqa: E402
 import repos  # noqa: E402
 import targets  # noqa: E402
-from cards import always_writable, default_scope, in_scope, publish_channels, read_card, split_scope  # noqa: E402
+from cards import always_writable, default_scope, in_scope, is_new, publish_channels, read_card, split_scope  # noqa: E402
 
 UNCLEAR = "it is not clear where to publish"
 UNREAD = ("the answer or the question has words this workshop does not know, and one of them may be a condition: ask the person again to type a short "
@@ -286,12 +286,12 @@ def require_scope(sh, run: dict, card: dict, wt, home: repos.Home | None = None,
     if code != 0:
         raise Refused(f"cannot read the changes of the branch: {err.strip()[:200]}")
     names = [f"{home.mount}/{p}" if home else p for p in out.split("\0") if p]
-    alien = [p for p in names if not (within(p, scope) and within(p, allowed))]
+    alien = [p for p in names if not (within(p, scope) and within(p, allowed) or is_new(p, run.get("new_in")) and "/" in p.removeprefix(run["new_in"]["in"] + "/"))]
     if alien and not outside:
         more = f" and {len(alien) - 5} more" if len(alien) > 5 else ""
         area = ", ".join(scope if allowed == ["."] else dict.fromkeys(p for p in (*scope, *allowed) if within(p, scope) and within(p, allowed)))
         raise Refused(f"the branch has files outside the scope of the run ({area}): {', '.join(alien[:5])}{more}. "
-                      "Take them out of the branch; if the task needs them — needs_owner: the dispatcher decides itself, without the owner, and merges with --outside \"<why>\"")
+                      "Take them out of the branch; if the task needs them — needs_owner: the dispatcher decides itself, without the owner: `dispatch scope <run> --add <path> \"<why>\"` or a merge with --outside \"<why>\"")
     if run["project"] != "hub" and not home and (own := sorted({*places.listed(wt), repos.FILE} & set(out.split("\0")))) and not all(p in (outside or "") for p in own):
         raise Refused(f"{', '.join(own)} — the description of publishing places and other repositories: a project's lead does not change the gates it publishes through. "
                       "This is a hub task; if it is needed here, the dispatcher merges with --outside \"<why>\" that names each of these files")

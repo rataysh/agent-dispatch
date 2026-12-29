@@ -220,6 +220,25 @@ class AgentTerm(unittest.TestCase):
         self.shows(b, "alïve")
         self.shows(self.start("echo näher; exec cat"), "näher")
 
+    def test_a_copied_folder_does_not_stop_the_living(self):
+        for i, command in enumerate((("terminal", "list"), ("agent", "list"), ("terminal", "close", "--terminal"))):
+            with self.subTest(command=command):
+                h = self.start("echo ready; exec cat")
+                self.shows(h, "ready")
+                t = self.one(h)
+                copy = self.work / f"copy{i}"
+                shutil.copytree(self.dir, copy, ignore=shutil.ignore_patterns("*.sock"))
+                args = [*command, h] if command[-1] == "--terminal" else command
+                got = json.loads(subprocess.run([self.bin, *args, "--json"], env={**self.env, "AGENT_TERM_DIR": str(copy)}, capture_output=True, text=True, timeout=30).stdout)
+                self.assertTrue(alive(t["childPid"]), "the living program was stopped")
+                self.assertTrue((copy / f"{h}.json").exists())
+                if command == ("terminal", "list"):
+                    self.assertEqual([x["verdict"] for x in got["result"]["terminals"]], ["unresponsive"])
+                if command[1] == "close":
+                    self.assertFalse(got["ok"], got)
+                self.call("terminal", "send", "--terminal", h, "--text", "alïve", "--enter")
+                self.shows(h, "alïve")
+
     def test_finished_program_keeps_its_last_screen(self):
         h = self.start("echo login faïled; exit 3")
         t = until(lambda: (x := self.one(h)) and x["verdict"] == "exited" and x)

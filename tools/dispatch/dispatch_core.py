@@ -25,8 +25,6 @@ RUN_LOCK_WAIT = 330.0  # longer than the longest push in merge
 UNSEEN_SEC = 180  # the terminal is there, but no agent is seen in it: account login, a window at start, the program closed
 WINDOW_SEC = 150  # a window Claude Code closes itself after two minutes: only then is the agent known to be left standing
 ENDED_SEC = 150  # said "done" and not a sign of life since: finished, even if a background watch keeps the terminal at "working"
-IDLE_SILENT_MIN = 60  # the same silence for an agent that waits for its own timer: the timer may never fire
-SILENT_MIN = 12  # minutes of silence of a working agent before an event; UML_SILENT_MIN overrides
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import agents  # noqa: E402
@@ -39,6 +37,7 @@ import onto_main  # noqa: E402
 import own_settings  # noqa: E402
 import places  # noqa: E402
 import plain  # noqa: E402
+import problems  # noqa: E402
 import policy  # noqa: E402
 import repos  # noqa: E402
 import reports  # noqa: E402
@@ -68,6 +67,7 @@ FALLBACK_BRIEF = {
     "research": (
         "# Brief of a researcher\n\n"
         "Read the repository and the sources, write one report: {{report}}. Do not change repository files, do not commit.\n"
+        "Pages of outside sites — only with python3 \"$UML_HUB/tools/fetch/fetch.py\" <address>, not with curl or wget.\n"
         "Rewrite the whole status (file UML_STATUS): updated, state, needs_owner, shipped, nothing_to_ship: report, running, next.\n"
     ),
 }
@@ -75,6 +75,10 @@ FALLBACK_BRIEF = {
 
 class DispatchError(Exception):
     """A clear error for the owner or the dispatcher: printed without a traceback, exit code 1."""
+
+
+class NotNow(DispatchError):
+    """The computer is busy, hot or full: everything else about the start is in order, so it can wait (starts.py)."""
 
 
 class Busy(DispatchError):
@@ -105,6 +109,13 @@ class Shell:
     def git(self, cwd, *args, timeout: float = 300) -> tuple[int, str, str]:
         code, out, err = self.run(["git", *args], cwd=cwd, timeout=timeout)
         return code, out, repos.hide(err)
+
+    waited = 0.0  # seconds this start has stood in the queue
+
+    def may_start(self, state: Path):
+        """The answer of machine.py for one more agent."""
+        import machine
+        return machine.ask(state, "agent", self.waited)
 
     def terms_dir(self) -> Path:
         return self.terms or terminals.folder()
@@ -194,8 +205,8 @@ def file_lock(path: Path, wait: float | None = None):
         f.close()
 
 
-DECIDES = ("outside", "new_checks", "not_secret")  # each opens one gate and no other
-CONSENT = ("answer", "approve", "reject", "show-first", "request", "page", "note", "next")
+DECIDES = ("outside", "new_checks", "not_secret", "add", "new_project")  # each opens one gate and no other
+CONSENT = ("answer", "approve", "reject", "show-first", "request", "page", "note", "next", "close", "scope")
 
 
 def require_dispatcher(cmd: str, args: dict, paths: Paths | None = None) -> None:
@@ -295,7 +306,9 @@ def slug(s: str) -> str:
 
 
 def new_run_id(paths: Paths, project: str, now: dt.datetime | None = None) -> str:
-    base = f"{slug(project)}-{(now or dt.datetime.now()):%m%d-%H%M%S}"
+    import machines
+    me = machines.helper(paths.state)  # two computers may start two runs in the same second
+    base = f"{slug(project)}-{(now or dt.datetime.now()):%m%d-%H%M%S}" + (f"-{me['name']}" if me else "")
     rid, n = base, 2
     while (paths.runs / f"{rid}.json").exists():
         rid, n = f"{base}-{n}", n + 1
@@ -415,14 +428,15 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
                 f"- Problems: `{mount}work/problems/<YYYY-MM-DD>-{run['role']}-<short>.md` in your copy.\n")
     where = run["disposable"]["at"] if run.get("disposable") else run["cwd"] if run.get("plain") else Path(run["worktree"]) / run["where"] if mount else project_dir(Path(run["worktree"]), run["project"])
     return (
-        f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}\n## Paths\n\n"
+        f"{body}\n{agents.brief_note(run)}{agents.repo_note(run)}{run.get('found') or ''}\n## Paths\n\n"
         f"- Status (UML_STATUS): `{run['status_file']}` — rewrite it whole: "
         "`updated`, `state: active|idle|blocked|done`, `needs_owner: none|<decision · options · recommendation>`, "
-        f"{'`shipped: none`, `nothing_to_ship: report`' if reads else '`shipped: none|<commit in main>`'}, `running: <n> (<names>)`, `next`.\n"
+        f"{'`shipped: none`, `nothing_to_ship: report`' if reads else '`shipped: none|<commit in main>`'}, `running: <n> (<names>)`, `next`; when you wait for something — `waits_for: <what> until <HH:MM>`.\n"
         f"- Brief (UML_BRIEF): `{run['brief']}`\n"
         f"{problems}"
         + (f"- Project: `{where}`, run `{run['run_id']}`.\n" if reads else
            f"- Project: `{where}`, branch `{run['branch']}`, run `{run['run_id']}`.\n"
+           + (f"- You may write in: {run['scope']}.\n" if run.get("scope_outside") and run.get("scope") else "") +
            "- The dispatch script: `$UML_HUB/tools/dispatch/dispatch` (the working folder is the project's folder, "
            "a relative path `tools/…` does not work from it).\n")
     )
@@ -493,7 +507,7 @@ def live_workers(paths: Paths, parent: str | None, project: str) -> list[dict]:
 def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: str, scope: str | None,
             scope_paths: list[str], done: str | None, outside: str | None, parent: dict | None, card: dict,
             task: str, program: tuple[str, str, str | None], show_first: str | None = None,
-            home: repos.Home | None = None, folder: Path | None = None) -> tuple[dict, Path]:
+            home: repos.Home | None = None, folder: Path | None = None, wide: dict | None = None) -> tuple[dict, Path]:
     """The copy, settings, brief and run record — everything before the terminal."""
     in_main = role == "lead" and card.get("workspace") == "main"
     if role == "worker":
@@ -527,6 +541,7 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         run["cwd"] = cwd
     if before:
         run["plain"] = before
+        run["found"] = plain.found(load_runs(paths), folder)
     if extra:
         run["disposable"] = extra
     if home:
@@ -547,6 +562,14 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         run["scope"] = scope
     if done:
         run["done"] = done
+    if wide and (wide["why"] or wide["read"]):
+        import reach
+        run.update({"new_in": wide["new_in"]} if wide["new_in"] else {}, scope=reach.words(scope_paths, wide["new_in"]))
+        try:
+            reach.unfold(sh, run, [*scope_paths, *wide["read"]], wide["new_in"])
+        except DispatchError:
+            discard(sh, paths, copy)
+            raise
     Path(run["brief"]).write_text(build_brief(paths, run, task))
     save_run(paths, run)
     return run, settings
@@ -588,7 +611,7 @@ def run_kind(paths: Paths, run: dict) -> str | None:
 def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str, role: str = "lead",
               base: str = "main", scope: str | None = None, done: str | None = None, outside: str | None = None,
               agent: str = "claude", model: str | None = None,
-              effort: str | None = None, show_first: str | None = None) -> dict:
+              effort: str | None = None, show_first: str | None = None, add=(), only_read=(), new_project: bool = False) -> dict:
     if not repos.NAME.fullmatch(project):
         raise DispatchError(f"project name {project[:60]!r}: Latin letters, digits, \".\", \"_\", \"-\", not starting with a dot")
     if role not in agents.ROLES:
@@ -640,6 +663,13 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
         scope_paths = [] if role == "research" or folder else check_scope(paths, scope, home) if scope else default_scope(project, card, home)
         launch.require_scope(scope_paths, project, card, parent, outside, home)
         launch.require_same_repo(role, parent, home)
+        wide = {}
+        if (add or new_project) and (parent or role == "research" or folder):
+            raise policy.Refused("--add, --new-project: only the dispatcher widens a scope" if parent else "--add, --new-project: this run has no scope to widen")
+        if not parent and role != "research" and not folder:
+            import reach
+            wide = reach.settle(paths, project, home, task, bool(scope), scope_paths, add, only_read, new_project)
+            scope_paths, outside = wide["scope_paths"], outside or wide["why"] or None
     except (policy.Refused, repos.Broken) as e:
         raise DispatchError(str(e))
 
@@ -648,12 +678,8 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
             terminals.ready(paths.hub, sh.terms_dir())
         except terminals.NotBuilt as e:
             raise DispatchError(str(e))
-    res = paths.hub / "tools" / "agent-hooks" / "resources.py"
-    if not res.is_file():
-        raise DispatchError("no tools/agent-hooks/resources.py (the resource check)")
-    code, out, err = sh.run([sys.executable, str(res), "check"], cwd=paths.hub, timeout=60)
-    if code != 0:
-        raise DispatchError(f"not enough resources, the start is postponed: {clip(out + err, 400)}")
+    if not (answer := sh.may_start(paths.state)).go:
+        raise NotNow(answer.line())
 
     # workers — one at a time: the next start sees this one's scope once the record is on disk
     with file_lock(paths.state / "locks" / "workers.lock", wait=RUN_LOCK_WAIT) if role == "worker" or folder else contextlib.nullcontext():
@@ -664,7 +690,7 @@ def cmd_start(sh: Shell, paths: Paths, project: str, title: str, task_file: str,
             except plain.Refused as e:
                 raise DispatchError(str(e))
         run, settings = new_run(sh, paths, project, title, role, base, scope, scope_paths, done, outside, parent, card, task,
-                                program, show_first, home, folder)
+                                program, show_first, home, folder, wide)
     in_main = run["main_copy"]
 
     try:
@@ -730,8 +756,11 @@ def open_restricted(sh: Shell, paths: Paths, run: dict, wait: float = 25, sleep=
 # ---------------------------------------------------------------- terminals: what is alive
 
 
-def snapshot(sh: Shell) -> dict:
-    """{'terminals': {handle: term}, 'agents': [...]}; an error of agent-term — DispatchError."""
+def snapshot(sh: Shell, paths: Paths | None = None) -> dict:
+    """{'terminals': {handle: term}, 'agents': [...]}; an error of agent-term — DispatchError. paths — those of the helpers too (machines.py)."""
+    if paths:
+        import machines
+        return machines.with_far(paths.state, snapshot(sh))
     if not sh.term_program() and not terminals.any_own(sh.terms_dir()):
         return {"terminals": {}, "agents": []}  # not built yet: nothing has been started here
     terms = sh.term("terminal", "list").get("terminals") or []
@@ -749,6 +778,11 @@ def agent_state(run: dict, snap: dict) -> tuple[str, dict | None]:
     if agent and agent.get("state") == "unknown":  # agent-term honestly does not know: the program has not reported yet
         return "started", agent
     return (agent.get("state") or "?") if agent else "started", agent
+
+
+def ended(run: dict, snap: dict | None) -> bool:
+    """The program in the terminal is over, only its last screen is left: nobody will wake up there."""
+    return ((snap or {}).get("terminals", {}).get(run.get("terminal")) or {}).get("verdict") == "exited"
 
 
 def settled_state(paths: Paths, run: dict, snap: dict, now: float | None = None) -> tuple[str, dict | None]:
@@ -782,18 +816,22 @@ def stale_wishes(paths: Paths) -> list[str]:
 
 
 def cmd_status(sh: Shell, paths: Paths, show_all: bool = False) -> list[str]:
+    import machine
     import page_artifact
     import page_words
-    return run_lines(sh, paths, show_all) + stale_wishes(paths) + page_words.to_mend(paths) + page_artifact.status(sh, paths)
+    import starts
+    import machines
+    return run_lines(sh, paths, show_all) + starts.lines(paths) + stale_wishes(paths) + page_words.to_mend(paths) + page_artifact.status(sh, paths) + machine.lines(paths.state, time.time()) + machines.lines(paths)
 
 
 def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
+    import machines
     head = dispatcher_line(paths)
     runs = [r for r in load_runs(paths) if show_all or r.get("state") in (*ACTIVE_RUN_STATES, "merged")]
     if not runs:
         return [head, "No runs."]
     try:
-        snap, term_err = snapshot(sh), None
+        snap, term_err = snapshot(sh, paths), None
     except DispatchError as e:
         snap, term_err = None, str(e)
     lines = [head]
@@ -807,13 +845,17 @@ def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
             agent = r.get("state")
         elif agent == "no terminal":
             agent = "its terminal is gone (closed or the machine restarted)"
+        elif ended(r, snap):
+            agent = "its program has ended, it will not go on by itself"
         line = (f"{r['run_id']} · {r['project']} · {r['title']} · agent: {agent} · "
                 f"state: {clip(st.get('state'), 60) or 'no status'} · next: {clip(st.get('next'), 300) or '—'}")
         if not is_none(st.get("needs_owner")):
             line += " · waits for the owner"
+        if not is_none(st.get("waits_for")):
+            line += f" · waits for: {clip(st['waits_for'], 100)}"
         if not is_none(st.get("shipped")):
             line += f" · shipped: {st['shipped']}"
-        lines.append(f"{line} · {run_program(r)}")
+        lines.append(f"{line} · {run_program(r)}{machines.note(paths.state, r)}")
     if len(lines) == 1:
         lines.append("No runs.")
     if term_err:
@@ -821,8 +863,16 @@ def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
     return lines
 
 
+def far(paths: Paths, run: dict, what: str, **args):
+    """The run is on a helper: it is done there, by the same function (errands.py)."""
+    import orders
+    return orders.of_run(paths, run, what, **args)
+
+
 def cmd_send(sh: Shell, paths: Paths, run_id: str, text: str) -> None:
     run = load_run(paths, run_id)
+    if run.get("machine"):
+        return far(paths, run, "send", text=text)
     if not terminals.is_own(run.get("terminal")):
         raise DispatchError(f"run {run_id} has no terminal")
     with while_on(paths):
@@ -842,7 +892,9 @@ def close_terminal(sh: Shell, run: dict) -> None:
 
 def attach_command(sh: Shell, paths: Paths, run_id: str) -> tuple[list[str], dict]:
     """A person's window into the agent's terminal: the program and its variables."""
-    handle = load_run(paths, run_id).get("terminal")
+    if (run := load_run(paths, run_id)).get("machine"):
+        raise DispatchError(f"{run_id} is on {run['machine']}: its terminal can be opened only there, `dispatch attach {run_id}`")
+    handle = run.get("terminal")
     if not terminals.is_own(handle):
         raise DispatchError(f"run {run_id} has no terminal")
     program = sh.term_program()
@@ -855,12 +907,15 @@ def cmd_stop(sh: Shell, paths: Paths, run_id: str, sleep=time.sleep) -> str:
     """Close the terminal and the task; the copy is removed at once if that is safe, otherwise — why it stays."""
     import cleanup
     run = load_run(paths, run_id)
+    if run.get("machine"):
+        return far(paths, run, "stop")
     close_terminal(sh, run)
     with edit_run(paths, run_id) as run:
         run.update(state="rejected" if run.get("rejected") else "stopped", stopped=now_iso())
     if run.get("main_copy"):
         return main_copy.release(sh, run)
-    return cleanup.after_stop(sh, paths, run, sleep)
+    left = plain.unaccepted(run)
+    return "\n".join(x for x in (cleanup.after_stop(sh, paths, run, sleep), plain.left_note(run, left)) if x)
 
 
 # ---------------------------------------------------------------- "Waiting for you"
@@ -892,47 +947,8 @@ def load_asks(paths: Paths) -> dict:
 
 
 def sync_asks(paths: Paths) -> tuple[dict, list[dict]]:
-    """Compares asks.json with the statuses; returns (data, just opened ones). A number is never reused.
-
-    "Withdrawn by the lead" — only when the status was read and its needs_owner is already different; no status file is not a change.
-    A question (run, text) gets a number once: withdrawn and back again, it opens under the old number;
-    an answered one does not open until the lead changes needs_owner; changed and asked again — a new number.
-    """
-    with file_lock(paths.state / "asks.lock"):
-        data = load_asks(paths)
-        runs = {r["run_id"]: r for r in load_runs(paths)}
-        current, seen = {}, set()
-        for rid in runs:  # finished ones too: a question stays until answer or the lead closes it
-            if not (paths.status / f"{rid}.md").is_file():
-                continue
-            seen.add(rid)
-            need = read_status(paths, rid).get("needs_owner")
-            if not is_none(need):
-                current[rid] = need
-        for it in data["items"]:
-            if it["status"] == "open" and it["run"] in seen and current.get(it["run"]) != it["raw"]:
-                it.update(status="withdrawn", closed=now_iso())
-            elif it["status"] == "answered" and it["run"] in seen and current.get(it["run"]) != it["raw"]:
-                it["cleared"] = True  # the lead took the answer in: the same text later is a new question
-        by_key = {}
-        for it in data["items"]:  # the last question with this key
-            by_key[(it["run"], it["raw"])] = it
-        opened = []
-        for rid, raw in current.items():
-            old = by_key.get((rid, raw))
-            if old is not None and not (old["status"] == "answered" and old.get("cleared")):
-                if old["status"] == "withdrawn":  # the lead asks the same again — the old number
-                    old["status"] = "open"
-                    old.pop("closed", None)
-                continue  # open, or answered (the status is still old): not opened again
-            kind, what, go = split_ask(raw)
-            it = {"n": data["next"], "run": rid, "project": runs[rid]["project"], "kind": kind, "what": what,
-                  "go": go, "raw": raw, "status": "open", "opened": now_iso()}
-            data["next"] += 1
-            data["items"].append(it)
-            opened.append(it)
-        write_json(paths.asks, data)
-    return data, opened
+    import asks
+    return asks.sync(paths)
 
 
 def ask_line(it: dict) -> str:
@@ -944,7 +960,10 @@ def ask_line(it: dict) -> str:
 
 
 def cmd_inbox(paths: Paths) -> list[str]:
+    import asks
+    import live_page
     import matters
+    import replies
     paths.ensure()
     sync_asks(paths)
     busy = matters.in_work(paths)
@@ -954,12 +973,16 @@ def cmd_inbox(paths: Paths) -> list[str]:
         if not os.environ.get("UML_ROLE"):  # the dispatcher saw the question: no need to wake it for this
             for it in items:
                 it["shown"] = True
+                it.pop("unread", None)
             write_json(paths.asks, data)
-    doing = [f"In work already, not waiting: {it['n']} — {busy[str(it['n'])]}" for it in items if str(it["n"]) in busy]
+    mine = [it for it in items if asks.for_dispatcher(it)]
+    items = [it for it in items if it not in mine]
+    doing = [f"In progress already, not waiting: {it['n']} — {busy[str(it['n'])]}" for it in items if str(it["n"]) in busy]
     items = [it for it in items if str(it["n"]) not in busy]
-    if not items:
-        return ["Nothing is waiting for you.", *doing]
-    return [f"## Waiting for you ({len(items)})", *(ask_line(it) for it in items), *doing]
+    own = [it for it in live_page.waiting(paths, live_page.words(paths)["notes"], time.time()) if not it["n"]]  # the page shows them too
+    rows = [*(ask_line(it) for it in items), *(f"**{it['id']}** · {it['kind']} · {it['title']}" for it in own)]
+    return [*([f"## Waiting for you ({len(rows)})", *rows] if rows else ["Nothing is waiting for you."]), *doing,
+            *([f"## For the dispatcher ({len(mine)})", *map(ask_line, mine)] if mine else []), *replies.lines(paths)]
 
 
 def answer_text(it: dict, text: str, refused: tuple[list[str], str] | None = None) -> str:
@@ -990,7 +1013,11 @@ def kind_names(kinds: list[str]) -> str:
 def record_approval(paths: Paths, it: dict, text: str) -> tuple[list[str], str] | None:
     """Record the consent in an answer; for a "yes" that gave no consent — (to what, why)."""
     given: list[str] = []
-    if (paths.runs / f"{it['run']}.json").is_file():
+    run = read_json(paths.runs / f"{it['run']}.json", None) or {}
+    if run.get("machine"):
+        said = far(paths, run, "consent", ask=it, text=text)
+        return tuple(said) if said else None
+    if run:
         with edit_run(paths, it["run"]) as run:
             given = policy.approve_from_answer(run, it, text, run_kind(paths, run))
     return policy.no_consent(it, text, given)
@@ -998,6 +1025,8 @@ def record_approval(paths: Paths, it: dict, text: str) -> tuple[list[str], str] 
 
 def cmd_show_first(paths: Paths, run_id: str, words: str) -> None:
     """The owner said "show me first": until their "go" this work is not merged."""
+    if (run := load_run(paths, run_id)).get("machine"):
+        return far(paths, run, "show-first", words=words)
     with edit_run(paths, run_id) as run:
         if run.get("state") == "merged":
             raise DispatchError(f"{run_id} is already in main ({str(run.get('merged'))[:10]})")
@@ -1013,6 +1042,8 @@ def cmd_approve(paths: Paths, run_id: str, kind: str, words: str, to: str | None
     places: list[str] = []
     run = load_run(paths, run_id)
     words = live_page.without_heading(paths, words, run=run_id)[0]
+    if run.get("machine"):
+        return far(paths, run, "approve", kind=kind, words=words, to=to)
     if not targets.current().readable(words, targets.names_in({}, run)):
         raise DispatchError(f"\"{words}\" — nothing is recorded: {policy.UNREAD}")
     if kind == "merge" and policy.words().no_first.match(words):
@@ -1041,13 +1072,18 @@ def cmd_reject(paths: Paths, run_id: str, words: str) -> list[int]:
     """The owner rejected the work: the run is finished, its questions are closed. The terminal and the branch stay. Returns the numbers.
 
     Merged work cannot be rejected, but its consent to publish is taken back too."""
+    import machines
     paths.ensure()
-    with edit_run(paths, run_id) as run:
-        merged, had = run.get("state") == "merged", bool(policy.approvals(run, "publish"))
-        if merged:
-            policy.use_approvals(run, "publish")
-        else:
-            policy.reject(run, words)
+    merged = had = False
+    if (run := load_run(paths, run_id)).get("machine") and not machines.removed(paths.state, run):
+        far(paths, run, "reject", words=words)
+    else:
+        with edit_run(paths, run_id) as run:
+            merged, had = run.get("state") == "merged", bool(policy.approvals(run, "publish"))
+            if merged:
+                policy.use_approvals(run, "publish")
+            else:
+                policy.reject(run, words)
     if merged:
         raise DispatchError(f"{run_id} is already in main ({str(run.get('merged'))[:10]}): feedback is a new task, not a rejection"
                             + ("; the consent to publish is taken back" if had else ""))
@@ -1064,6 +1100,7 @@ def cmd_reject(paths: Paths, run_id: str, words: str) -> list[int]:
 
 
 def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
+    import asks
     import live_page
     require_on(paths)  # before anything is recorded: the number stays open
     paths.ensure()
@@ -1077,10 +1114,16 @@ def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
             how = {"answered": "already answered", "withdrawn": "withdrawn by the lead"}.get(it["status"], it["status"])
             raise DispatchError(f"question {n} is closed: {how}")
         text, title = live_page.without_heading(paths, text, n=n)
-        refused = record_approval(paths, it, text)  # before sending: the lead calls merge right away
+        try:
+            asks.require_current(it, text, bool(title))
+        finally:
+            if it.pop("unread", None):
+                write_json(paths.asks, data)
+        mine = asks.for_dispatcher(it)
+        refused = None if mine else record_approval(paths, it, text)  # before sending: the lead calls merge right away
         delivered = True
         try:
-            cmd_send(sh, paths, it["run"], answer_text(it, text, refused))
+            cmd_send(sh, paths, it["run"], asks.answer_of_dispatcher(it, text) if mine else answer_text(it, text, refused))
         except DispatchError:
             run = next((r for r in load_runs(paths) if r["run_id"] == it["run"]), {})
             if run and run_live(paths, run, None):
@@ -1093,7 +1136,7 @@ def cmd_answer(sh: Shell, paths: Paths, n: int, text: str) -> dict:
                        for k in missing)
     then = ("If the owner named the place" if why == policy.UNCLEAR else "Their new words" if why == policy.UNREAD else
             "The lead meets the condition and asks again; if the owner plainly said to do it now")
-    return {**it, "no_consent": f"no consent to {kind_names(missing)}: {why}. {then} — {how}" if missing else None}
+    return {**it, "start": None if delivered else asks.start_line(it), "no_consent": f"no consent to {kind_names(missing)}: {why}. {then} — {how}" if missing else None}
 
 
 # ---------------------------------------------------------------- merge
@@ -1149,6 +1192,8 @@ def merge_gates(sh: Shell, paths: Paths, run: dict, accepted: dict, home: repos.
             policy.require_same_checks(card, own, accepted.get("new_checks"))
             card = own if card is None else card
         policy.require_scope(sh, run, card, wt, home, since, accepted.get("outside"))
+        if not (home and home.guest) and (why := problems.of_branch(sh, wt, trunk, since)):
+            raise policy.Refused(why)
         gates.require_no_secrets(wt, since or trunk, hub, accepted.get("not_secret"))
         gates.require_validation(sh, card, paths.state, run["run_id"], wt, trunk)
         if not home or home.hygiene and not home.guest:
@@ -1214,6 +1259,9 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
               not_secret: dict[str, str] | None = None) -> str:
     require_on(paths)
     accepted = {k: v for k, v in (("outside", outside), ("new_checks", new_checks), ("not_secret", not_secret)) if v}
+    if (run := load_run(paths, run_id)).get("machine"):
+        import machines
+        return "\n".join([far(paths, run, "merge", no_checks=no_checks, approved=approved, **accepted), *machines.bring_home(sh, paths)])
     if approved:
         cmd_approve(paths, run_id, "merge", approved)
     run = load_run(paths, run_id)
@@ -1322,25 +1370,6 @@ def last_mark(paths: Paths, run: dict, agent: dict) -> float:
     return max(*marks, stamp(run.get("started")))
 
 
-def silent_minutes(paths: Paths, run: dict, agent: dict, now: float) -> int:
-    """How many minutes the agent "works" without a trace."""
-    mark = last_mark(paths, run, agent)
-    return int((now - mark) // 60) if mark else 0
-
-
-def silent_limit(paths: Paths, run_id: str) -> int | None:
-    """Minutes of silence before an event; None — silence is expected: the person's answer is awaited, and the question itself wakes."""
-    try:
-        limit = max(1, int(os.environ.get("UML_SILENT_MIN") or SILENT_MIN))
-    except ValueError:
-        limit = SILENT_MIN
-    st = read_status(paths, run_id)
-    if not rests(paths, run_id, st) or said_state(st) == "done":  # done and silent becomes "done" by itself (settled_state)
-        return limit
-    # it asked and went on by itself (active): the question has woken once, a hang after it has not
-    return max(limit, IDLE_SILENT_MIN) if is_none(st.get("needs_owner")) or said_state(st) == "active" else None
-
-
 def seen_without_agent(paths: Paths, run: dict, seen: dict, now: float, reason, agent: dict | None = None) -> tuple[str, str | None]:
     """The terminal is there, the agent's state is not: (state by the status file, an event or None)."""
     rid = run["run_id"]
@@ -1377,22 +1406,32 @@ def awaits_turn(paths: Paths, seen: dict, rid: str, agent: dict | None) -> tuple
     return True, False
 
 
-def closes_itself(sh: Shell, run: dict) -> bool:
+def screen(sh: Shell, paths: Paths | None, run: dict) -> dict:
+    """The last screen of its terminal; of a run on a helper — as the helper has sent it."""
+    if run.get("machine"):
+        import machines
+        return machines.screen(paths.state, run) if paths else {}
+    return sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+
+
+def closes_itself(sh: Shell, run: dict, paths: Paths | None = None) -> bool:
     try:
-        term = sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+        term = screen(sh, paths, run)
     except DispatchError:
         return False
     text = " ".join(str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or [])
     return bool(re.search(r"will\s+automatically\s+block\s+this\s+request", text, re.I))
 
 
-def screen_reason(sh: Shell, run: dict) -> str:
+def screen_reason(sh: Shell, run: dict, paths: Paths | None = None) -> str:
     """What the terminal waits for: the lines of the choice window above "1. …" on the screen. The agent's last message is no reason."""
     unknown = "waits for an answer in its terminal, the reason on the screen is not recognised — look at the terminal"
     try:
-        term = sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+        term = screen(sh, paths, run)
     except DispatchError:
         return unknown
+    if term.get("status") == "exited":
+        return "its program has ended, only the last screen is left: it will not go on by itself, a new start is needed"
     lines = [str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or []]
     first = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"(?:[❯>]\s*)?1[.)]\s", lines[i])), None)
     if first is None:
@@ -1414,7 +1453,7 @@ def ask_held(paths: Paths, run: dict | None, snap: dict | None, it: dict, now: f
         return False
     state = (read_status(paths, it["run"]).get("state") or "").split(" ")[0]
     try:
-        opened = dt.datetime.fromisoformat(it["opened"]).timestamp()
+        opened = dt.datetime.fromisoformat(it.get("since") or it["opened"]).timestamp()
     except (KeyError, ValueError):
         return False
     return now - opened < ASK_HOLD_SEC.get(state, ASK_HOLD_SEC[None])
@@ -1429,7 +1468,7 @@ def window_closes(seen: dict, rid: str, agent: dict | None, now: float, closes_i
     return False
 
 
-SEEN = {"states": dict, "gone": list, "silent": list, "again": list, "sent": dict, "unseen": dict, "windows": dict, "asks": list, "said": dict, "polled": (int, float), "pressed": list}
+SEEN = {"states": dict, "gone": list, "silent": list, "nudged": dict, "files": dict, "again": list, "sent": dict, "unseen": dict, "windows": dict, "asks": list, "said": dict, "polled": (int, float), "pressed": list, "answered": dict, "queue": list, "critical": bool, "machines": list}
 
 
 def load_seen(paths: Paths) -> dict:
@@ -1451,13 +1490,13 @@ def ended_again(seen: dict, rid: str, st: str, agent: dict | None, words) -> boo
     return bool(old) and old[0] == st and old[2] != text
 
 
-def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None = None, reason=None, closes_itself=None) -> list[str]:
+def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None = None, reason=None, closes_itself=None, nudge=None) -> list[str]:
     """Events since the last time; seen changes in place (what is already reported). reason(run) — what the terminal waits for;
-    closes_itself(run) — is it a window Claude Code will close without anybody."""
+    closes_itself(run) — is it a window Claude Code will close without anybody; nudge(run_id, text) — a reminder to a silent agent."""
+    import waits
     events = []
     states = seen.setdefault("states", {})
     gone = seen.setdefault("gone", [])
-    silent = seen.setdefault("silent", [])
     again = seen.setdefault("again", [])  # merged ones that went on: we wait for the end of their turn
     now = time.time() if now is None else now
     if snap is not None:
@@ -1472,7 +1511,8 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
             if merged:
                 # merged and over while nobody watched: the dispatcher was busy in its chat and had no watcher
                 ended = max(stamp(r.get("merged_at")), float((agent or {}).get("updatedAt") or 0) / 1000)
-                unheard = st != "no terminal" and states.get(rid) != "done" and bool(polled) and ended > polled - 0.002  # the agent's time is in whole milliseconds
+                late = bool(r.get("machine")) and rid in states  # the word of a helper comes after the fact: its times say nothing about what was told
+                unheard = st != "no terminal" and states.get(rid) != "done" and (late or bool(polled) and ended > polled - 0.002)  # the agent's time is in whole milliseconds
                 if not (sent or rid in again or unheard or run_live(paths, r, snap, now)):
                     continue
                 if st in ("done", "no terminal"):
@@ -1508,28 +1548,28 @@ def detect_events(paths: Paths, snap: dict | None, seen: dict, now: float | None
                 else:
                     msg = reason(r) if reason else "waits for an answer in its terminal"
                 events.append(f"{rid} ({r['project']}): agent {st}" + (f" — {msg}" if msg else ""))
-            limit = silent_limit(paths, rid)
-            quiet = silent_minutes(paths, r, agent, now) if st == "working" and agent and limit else 0
-            if not limit or quiet < limit:
-                if rid in silent:
-                    silent.remove(rid)  # alive again: the next silence is a new event
-            elif rid not in silent:
-                silent.append(rid)
-                events.append(f"{rid} ({r['project']}): silent for {quiet} min — hangs or waits for nothing; "
-                              f"ask: dispatch send {rid} \"Status? Go on with next from the status.\"")
+            if told := waits.silence(paths, r, st, agent, seen, now, nudge):
+                events.append(told)
+    import asks
+    import machine
+    import starts
+    import machines
+    events += machine.events(paths.state, seen, now) + machines.events(paths, seen, now) + starts.events(paths, seen, now)
     data, _ = sync_asks(paths)
     known = set(seen.setdefault("asks", []))
     runs = {r["run_id"]: r for r in load_runs(paths)}
     for it in data["items"]:  # all open ones, not only just opened: another command's answer could open a question too
-        if it["status"] != "open" or it["n"] in known or it.get("shown"):
+        key, told = asks.event(it) if it["status"] == "open" else (None, "")
+        if key is None or key in known or it.get("shown"):
             continue
         if ask_held(paths, runs.get(it["run"]), snap, it, now):
             continue
-        seen["asks"].append(it["n"])
-        events.append("new question: " + ask_line(it))
+        seen["asks"].append(key)
+        events.append(told)
     import page_artifact
     import page_words
-    return events + page_words.pressed(paths, seen, now) + page_artifact.remind(paths, snap, seen, now)
+    import replies
+    return events + page_words.pressed(paths, seen, now) + replies.remind(paths, seen, now) + page_artifact.remind(paths, snap, seen, now)
 
 
 CLAIM_NOTE = "This chat is the dispatcher. The previous one releases the watcher within about a second."
@@ -1663,7 +1703,13 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
         d = read_dispatcher(paths)
         if not d or d["session_id"] != session:  # the owner's words give the role (dispatcher-claim.py), not the first open chat
             return 0
+        import replies
+        replies.turn_over(paths, wall())  # also when a watcher already stands: it takes up what this turn has left
     import cleanup
+    import heat
+    import machines
+    import orders
+    import starts
     lock = take_watch_lock(paths, session, clock, sleep)
     if lock is None:
         return 0
@@ -1687,9 +1733,11 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
                 return 0
             if tend:
                 tend()
+            heat.look(paths.state, wall())
+            starts.ensure(paths)
             seen = load_seen(paths)
             try:
-                snap = snapshot(sh)
+                snap = snapshot(sh, paths)
                 failed = 0
             except DispatchError as e:
                 snap, failed = None, failed + 1
@@ -1705,7 +1753,9 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
                 seen.pop("terminals_down", None)
             if replaced():  # the answer of the terminals may take long; a deleted state is not made again
                 return 0
-            events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r), closes_itself=lambda r: closes_itself(sh, r))
+            events = detect_events(paths, snap, seen, wall(), reason=lambda r: screen_reason(sh, r, paths), closes_itself=lambda r: closes_itself(sh, r, paths),
+                                   nudge=lambda rid, text: orders.nudge(paths, run, text) if (run := load_run(paths, rid)).get("machine") else cmd_send(sh, paths, rid, text))
+            events += machines.bring_home(sh, paths)
             if events and tell:
                 tell(events, lambda: write_json(paths.watch_seen, seen))
                 return 2
@@ -1735,7 +1785,7 @@ def cmd_watch(sh: Shell, paths: Paths, timeout: float = 3300, interval: float = 
 
 def cmd_recover(sh: Shell, paths: Paths) -> list[str]:
     runs = load_runs(paths)
-    snap = snapshot(sh)
+    snap = snapshot(sh, paths)
     lost, undelivered, starting = [], [], []
     for r in runs:
         rid = r["run_id"]

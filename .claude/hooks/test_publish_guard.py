@@ -26,9 +26,9 @@ CLOSED = {"npm run site": "site", "npm --prefix projects/demo-site run site": "s
           "S=tools/outbox/outbox.py; python3 $S draft 1": "feed-draft",  # npm keeps its own flag
           "python3 store_upload.py --aab a --track internal --track production": "store-production",
           "python3 store_upload.py --aab a --tr=production": "store-production",
-          "python3 tools/outbox/deploy_shelf.py": "shelf", "cd tools/outbox && ./deploy_shelf.py": "shelf",
+          "python3 tools/outbox/deploy_kiosk.py": "kiosk", "cd tools/outbox && ./deploy_kiosk.py": "kiosk",
           "cat <<<ok\nnpm run site": "site", "cd ~nosuch || npm run site": "site",
-          "python3 -m deploy_shelf": "shelf", "P=tools/outbox/deploy_shelf.py; python3 $P | tail -5": "shelf"}
+          "python3 -m deploy_kiosk": "kiosk", "P=tools/outbox/deploy_kiosk.py; python3 $P | tail -5": "kiosk"}
 
 
 class Asked(HookCase):
@@ -72,8 +72,8 @@ class PublishGuardTests(Asked):
                     "node --check ../demo-site/tools/deploy.mjs", "cat tools/store-upload/store_upload.py",
                     "grep -n draft tools/outbox/outbox.py", "npm test", "node tools/deploy.mjs --dry-run", "npx shipctl --version", "grep shipctl a",
                     "python3 tools/build/release.py --project .", "python3 store_upload.py --check",
-                    "python3 store_listing.py --listing s --verify", "python3 outbox.py caption v1", "python3 tools/outbox/deploy_shelf.py --dry-run",
-                    "python3 tools/outbox/deploy_shelf.py --help", "python3 -m unittest test_deploy_shelf", "cat tools/outbox/deploy_shelf.py",
+                    "python3 store_listing.py --listing s --verify", "python3 outbox.py caption v1", "python3 tools/outbox/deploy_kiosk.py --dry-run",
+                    "python3 tools/outbox/deploy_kiosk.py --help", "python3 -m unittest test_deploy_kiosk", "cat tools/outbox/deploy_kiosk.py",
                     "npm --prefix projects/demo-site install shipctl", "npm ls shipctl", "npx --prefix projects/demo-site shipctl --version",
                     "npx --prefix projects/demo-site shipctl r2 object get outbox/page/data.json --file d.json --remote", "git commit -m 'npm run site'")
         for cmd, said in zip(free, side_by_side(self.ask, free)):
@@ -98,7 +98,7 @@ class PublishGuardTests(Asked):
         self.assertIsNone(self.ask("python3 store_upload.py --aab a --track production"))
 
     def test_consent_opens_exactly_its_place(self):
-        for targets in (["store-beta"], ["site"], ["shelf"], ["feed-draft"], ["store-internal"], []):
+        for targets in (["store-beta"], ["site"], ["kiosk"], ["feed-draft"], ["store-internal"], []):
             self.approve(targets=targets)
             for (cmd, way), said in zip(CLOSED.items(), side_by_side(self.ask, CLOSED)):
                 with self.subTest(targets=targets, cmd=cmd):
@@ -167,7 +167,7 @@ class PublishGuardTests(Asked):
                 self.assertIsNone(self.ask(cmd))
 
     def test_shipctl_never(self):
-        self.approve(targets=["site", "shelf"])
+        self.approve(targets=["site", "kiosk"])
         self.card("publish: [site]")
         page = "-c tools/outbox/page/shipctl.jsonc"
         for cmd in ("shipctl deploy", "npx shipctl deploy", "npx -y shipctl@4 deploy", "./node_modules/.bin/shipctl publish",
@@ -184,12 +184,12 @@ class PublishGuardTests(Asked):
 
     def test_shipctl_refusal_names_the_commands(self):
         why = self.ask("npx --prefix projects/demo-site shipctl deploy -c tools/outbox/page/shipctl.jsonc")
-        self.assertIn("deploy_shelf.py", why)
+        self.assertIn("deploy_kiosk.py", why)
         self.assertIn("npm run site", why)
 
-    def test_site_card_does_not_open_the_shelf(self):
+    def test_site_card_does_not_open_the_kiosk(self):
         self.card("publish: [site]")
-        self.assertIn('"shelf"', self.ask("python3 tools/outbox/deploy_shelf.py"))
+        self.assertIn('"kiosk"', self.ask("python3 tools/outbox/deploy_kiosk.py"))
 
     def test_card_never_opens_a_store(self):
         self.card("publish: [store-internal]")
@@ -230,10 +230,10 @@ class PublishGuardTests(Asked):
     def test_lead_cannot_weaken_the_description_on_its_branch(self):
         path = self.hub / "publish/demo-a.json"
         path.write_text(path.read_text().replace('"object": true, "thing": true', '"card": true').replace('"npm": "site"', '"npm": "none"'))
-        (self.hub / "projects/g/PROJECT.md").write_text("---\npublish: [site, shelf]\n---\n")
+        (self.hub / "projects/g/PROJECT.md").write_text("---\npublish: [site, kiosk]\n---\n")
         sh(self.hub, "git", "commit", "-am", "weakened")
         self.assertIn('"site"', self.ask("npm run site") or "")
-        self.assertIn('"shelf"', self.ask("python3 deploy_shelf.py") or "")
+        self.assertIn('"kiosk"', self.ask("python3 deploy_kiosk.py") or "")
 
     def test_branch_named_like_main_is_not_main(self):
         self.card("publish: [site]")
@@ -243,8 +243,8 @@ class PublishGuardTests(Asked):
         self.assertIn('"site"', self.ask("npm run site") or "")
 
     def test_card_does_not_open_a_place_its_description_keeps(self):
-        self.card("publish: [shelf]")
-        self.assertIsNotNone(self.ask("python3 deploy_shelf.py"))
+        self.card("publish: [kiosk]")
+        self.assertIsNotNone(self.ask("python3 deploy_kiosk.py"))
 
     def test_deploy_tool_is_known_by_any_call(self):
         for cmd in ("npx firebase-tools@latest deploy --only hosting", "npx netlify-cli deploy --prod", "vercel ./dist", "vercel --cwd dist",
@@ -258,7 +258,7 @@ class PublishGuardTests(Asked):
     def test_no_main_closes_roles(self):
         (self.hub / "hub.json").write_text('{"name": "x"}')
         sh(self.hub, "git", "update-ref", "-d", "refs/remotes/origin/main")
-        for cmd in ("npm run site", PLAY, "python3 deploy_shelf.py"):
+        for cmd in ("npm run site", PLAY, "python3 deploy_kiosk.py"):
             self.assertIsNotNone(self.ask(cmd), cmd)
             self.assertIsNotNone(self.bash(cmd, "lead", UML_HUB=str(self.tmp / "nowhere")), cmd)
         self.assertIsNone(self.ask("git fetch origin"))

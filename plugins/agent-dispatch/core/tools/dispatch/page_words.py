@@ -11,11 +11,13 @@ import json
 import re
 import time
 
+import asks
 import dispatch_core as core
 import live_page
 import matters
-from page_card import LIMITS, alike, idle, moment, one_line, require_new, require_whole
+from page_card import LIMITS, alike, idle, links, moment, one_line, require_new, require_whole
 import policy
+import replies
 
 NAME = re.compile(r"[a-z][a-z0-9-]{0,39}")
 STEPS, STEP = 5, 160
@@ -32,6 +34,7 @@ def change(paths, how) -> None:
         alive = {str(it["n"]) for it in live_page.open_questions(paths)} | {r["run_id"] for r in core.load_runs(paths) if core.run_live(paths, r, None) or r.get("state") == "merged"}
         data["notes"] = {k: v for k, v in data["notes"].items() if (v.get("free") and not live_page.gone(v, time.time())) or k in alive}
         data["closed"] = data["closed"][-CLOSED:]
+        data["answered"] = [a for a in data["answered"] if a.get("note") or a["key"] in alive]  # a question that is closed has its outcome
         core.write_json(where / "words.json", data)
 
 
@@ -79,32 +82,34 @@ def pressed(paths, seen: dict, now: float) -> list[str]:
 
 def note(paths, key: str, drop: bool = False, separate: bool = False, **given) -> str:
     """Words for a question (its number), a run (its name) or an item of the dispatcher's own (a new short name)."""
-    asked = next((it for it in live_page.open_questions(paths) if str(it["n"]) == key), None)
+    asked = next((it for it in live_page.open_questions(paths, every=True) if str(it["n"]) == key), None)
     run = (paths.runs / f"{key}.json").is_file() if re.fullmatch(r"[\w.-]+", key) else False
     if drop:
-        if key not in live_page.words(paths)["notes"]:
+        have = live_page.words(paths)
+        answered = not asked and any(a["key"] == key for a in have["answered"])
+        if key not in have["notes"] and not answered:
             raise core.DispatchError(f"nothing is written for {key}")
-        change(paths, lambda data: data["notes"].pop(key, None))
+        change(paths, lambda data: (data["notes"].pop(key, None), asked or replies.settle(data, key)))
+        if answered:
+            return f"{key}: the answer has its outcome, the card does not come back"
         return f"{key}: taken off the page" if not (asked or run) else f"{key}: its words are removed, the page shows the agent's own"
     if key.isdigit() and not asked:
         raise core.DispatchError(f"no open question {key}: `dispatch inbox`")
     if not (asked or run or NAME.fullmatch(key)):
         raise core.DispatchError(f"{key[:60]!r}: a question's number, a run's name, or for an item without a number a short name of your own: Latin letters, digits, \"-\"")
-    until, kind = given.pop("until", None), given.pop("kind", None)
+    until, kind, link = given.pop("until", None), given.pop("kind", None), given.pop("link", None)
     said = {k: one_line(f"--{k}", v, LIMITS[k]) for k, v in given.items() if v is not None}
-    said.update({"kind": kind} if kind else {}, **({"until": moment(until)} if until else {}))
+    said.update({"kind": kind} if kind else {}, **({"until": moment(until)} if until else {}), **({"links": links(link)} if link is not None else {}))
     if not said and not separate:
         raise core.DispatchError("nothing to write: --kind, --title, --why, --about, --link, --advice, --answer, --until, or --drop")
     if run and set(said) - {"title", "about"}:
         raise core.DispatchError("a run has only --title and --about: what waits for the person is a question or an item of its own")
-    now, was = time.time(), live_page.words(paths)["notes"].get(key) or {}
+    now, was = time.time(), live_page.words(paths)["notes"].get(key) or next((a["note"] for a in live_page.words(paths)["answered"] if a["key"] == key and a.get("note")), {})
     new = {**was, **said}
     if new.get("title"):
         new["title"] = live_page.plain(new["title"])
     if not new.get("title"):
         raise core.DispatchError("--title is needed: what it is, in the person's language and plain words")
-    if new.get("link") and not live_page.URL.fullmatch(new["link"]):
-        raise core.DispatchError("--link: a whole address, http:// or https://")
     if not run:
         if asked:
             new.setdefault("kind", "do" if asked["kind"] == "do" else "decide")
@@ -119,12 +124,14 @@ def note(paths, key: str, drop: bool = False, separate: bool = False, **given) -
             new["separate"] = True
         require_whole(new, asked)
         card = live_page.question(asked, new) if asked else live_page.own(key, new)
-        if not separate and (not was or {"title", "link", "kind"} & set(said)):
+        if not separate and (not was or {"title", "links", "kind"} & set(said)):
             require_new(paths, key, card, now)
         new.update(added=was.get("added") or now, touched=now)
     if asked and new.get("answer"):
         require_consent(paths, asked, new["answer"])
-    change(paths, lambda data: data["notes"].__setitem__(key, {k: v for k, v in new.items() if v or k == "answer"}))
+    if asked:
+        asks.pass_on(paths, asked["n"])
+    change(paths, lambda data: (data["notes"].__setitem__(key, {k: v for k, v in new.items() if v or k == "answer"}), asked or replies.settle(data, key)))  # a card written anew waits again
     if run:
         return f"{key}: on the page"
     near = next((o for o in live_page.waiting(paths, live_page.words(paths)["notes"], now) if o["id"] != key and alike(card, o)), None)
@@ -136,7 +143,7 @@ def note(paths, key: str, drop: bool = False, separate: bool = False, **given) -
 def shown(key: str, card: dict, asked: dict | None) -> str:
     if card["press"]:
         return f"{key}: on the page. The person closes it there with a button" + ("" if card["kind"] == "read" else ", and you are woken")
-    return f"{key}: on the page. The person copies: {card['copy']}" + ("" if asked else f". It has no number: after their answer take it off, `dispatch note {key} --drop`")
+    return f"{key}: on the page. The person copies: {card['copy']}" + ("" if asked else f". It has no number: that answer, pasted with its heading, takes it off; an answer in other words — `dispatch note {key} --drop`")
 
 
 def steps(paths, texts: list[str], clear: bool = False) -> str:
@@ -154,7 +161,7 @@ def steps(paths, texts: list[str], clear: bool = False) -> str:
 def to_mend(paths, now: float | None = None) -> list[str]:
     """For the dispatcher's status: what on the page the person will not understand, and what may lie there for nothing."""
     now, said = time.time() if now is None else now, live_page.words(paths)
-    notes, cards, out = said["notes"], live_page.waiting(paths, said["notes"], now), []
+    notes, cards, out = said["notes"], live_page.waiting(paths, said["notes"], now), replies.lines(paths)
     if bare := [it["id"] for it in cards if it["id"] not in notes]:
         out.append(f"The page has no plain words for: {', '.join(bare)} — `dispatch note <number> --title … --why … --about … [--link …] [--answer …]`")
     if poor := [it["id"] for it in cards if it["id"] in notes and not (it["why"] and notes[it["id"]].get("kind"))]:
@@ -162,7 +169,7 @@ def to_mend(paths, now: float | None = None) -> list[str]:
     if empty := [f"{it['id']} · {it['title']}" for it in cards if idle(it) or it["id"] in notes and it["kind"] in ("decide", "do") and not it["about"]]:
         out.append(f"Under \"Waiting for you\", but no step of the person is named: {'; '.join(empty)} — answered: `dispatch answer`; an agent does it: `dispatch note <card> --in-work <run>`; "
                    "a step is needed: say it in --about")
-    out += [f"{it['n']} is answered, but the agent that asked was finished and nobody does it: `dispatch start … --for {it['n']}`, or `dispatch note {it['n']} --in-work <run>`; a no needs nothing"
+    out += [f"{it['n']} is answered, but the agent that asked was finished and nobody does it: `dispatch start … --for {it['n']}`, or `dispatch note {it['n']} --in-work <run>`; nothing to do — `dispatch close {it['n']} \"<why>\"`"
             for it in matters.left(paths, now)]
     for it in cards:
         note = notes.get(it["id"]) or {}
@@ -193,7 +200,7 @@ def needed(paths) -> set[str]:
 def as_json(sh, paths) -> str:
     """The same data the page shows, for another board of the person. The link and its secret are not in it."""
     try:
-        snap = core.snapshot(sh)
+        snap = core.snapshot(sh, paths)
     except core.DispatchError:
         snap = None
     return json.dumps(live_page.view(paths, snap, time.time()), ensure_ascii=False, indent=2)

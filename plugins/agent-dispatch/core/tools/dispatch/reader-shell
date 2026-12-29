@@ -1,0 +1,17 @@
+#!/bin/sh
+# Runs a command of a Claude researcher so that no script in it can open the journals of other chats (reader_shell.py makes the rules).
+# Claude Code calls it through CLAUDE_CODE_SHELL_PREFIX with the whole shell line in $1: commands, hooks, MCP servers.
+# One command goes out past the rules: `dispatch tokens`, alone in its call. Not the line itself is run then, only our script with checked arguments.
+here=$(cd "$(dirname "$0")" && pwd -P) || exit 1
+case $1 in *"/tools/dispatch/dispatch"*" tokens"*)
+  args=$(printf '%s\n' "$1" | sed -nE "s#^.* \&\& eval '\"?(\\\$UML_HUB|\\\$\\{UML_HUB\\}|/[^' \"]*)\"?/tools/dispatch/dispatch\"? tokens(( --(days|since|until)[ =][0-9-]{1,10}| --by-run| --pauses| --json)*) *'( .*)?\$#=\2#p" | head -1)
+  case $args in =*) exec "$here/dispatch" tokens ${args#=} ;; esac ;;
+esac
+chat=$CLAUDE_CODE_SESSION_ID
+case $chat in ""|*[!0-9A-Za-z-]*) chat=none ;; esac
+case $1 in  # a command is prepared for the person's shell, a hook for sh
+  *"/shell-snapshots/snapshot-zsh-"*) shell=$(command -v zsh) ;;
+  *"/shell-snapshots/snapshot-bash-"*) shell=$(command -v bash) ;;
+esac
+# no rules or no sandbox-exec — an error, not a command without them
+exec /usr/bin/sandbox-exec -D "CHAT=$chat" -f "${UML_READER_RULES:?}" "${shell:-/bin/sh}" -c "$1"

@@ -62,8 +62,10 @@ def keep(paths, wait: float = 3.0) -> None:
 
 
 def keep_both(state: Path) -> None:
-    """For the plugin's hooks: the server of the page and this watcher."""
+    """For the plugin's hooks: the server of the page, this watcher and the connection of a helper."""
+    import assist
     import page_server
+    assist.ensure(core.Paths(state=state, hub=state / "core"))
     page_server.keep(state)
     keep(core.Paths(state=state, hub=state / "core"))
 

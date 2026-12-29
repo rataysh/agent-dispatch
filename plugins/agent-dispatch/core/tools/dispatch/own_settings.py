@@ -15,6 +15,7 @@ Own settings only add: nothing shared can be removed or changed here. A damaged 
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -23,10 +24,17 @@ FILE = "hub-settings.json"
 SHARED = "tools/dispatch/chat-settings.json"
 CHAT = ".claude/settings.json"
 WINDOW = "autoCompactWindow"
+IDLE = ("CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS", "100000")  # Claude Code 2.1.290 or later; 100000 is the lowest it takes, its own default is 200000
 
 
 class Broken(ValueError):
     """The settings file cannot be used; the text says why."""
+
+
+def idle_compaction(run: dict) -> dict[str, str]:
+    """The variable for the start of a Claude agent: a talk that waits is compacted before its prompt cache expires. Waking a cold one writes all of it to the
+    cache again. The person's own number stays; the terminal starts from a clean environment, so it is passed on by name."""
+    return {IDLE[0]: os.environ.get(IDLE[0]) or IDLE[1]} if run.get("agent", "claude") == "claude" else {}
 
 
 def load(path: Path) -> dict:

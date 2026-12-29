@@ -27,7 +27,7 @@ PARTS = Path(__file__).resolve().parent / "parts"
 SUFFIX = ".in"
 NAME = "agent-dispatch"
 EXTRA = ("retro", "binary")
-CORE = (".agents/", ".claude/hooks/", "stacks/", "tools/agent-hooks/", "tools/agent-term/", "tools/dispatch/", "tools/repo-hygiene/", "tools/stack/",
+CORE = (".agents/", ".claude/hooks/", "stacks/", "tools/agent-hooks/", "tools/agent-term/", "tools/dispatch/", "tools/fetch/", "tools/replace/", "tools/repo-hygiene/", "tools/stack/",
         "tools/worktree/", "tools/worktree-gc/", "work/_template/")
 FILES = (".gitignore", "LICENSE", "THIRD_PARTY.md")
 SKIP = re.compile(r"(^|/)(test_[^/]*\.py|testdata/.*|testkit\.py|hook_testkit\.py)$|^stacks/README\.md$|^tools/dispatch/chat-settings\.json$")
@@ -58,12 +58,12 @@ def hooks(codex: bool) -> dict:
         found = [(re.search(r"/([\w-]+)\.py", h["command"])[1], h["timeout"]) for h in row["hooks"]]
         guards.setdefault(row["matcher"], []).extend(found)
     if codex:
-        guards = {"Bash": guards["Bash"]}
+        guards = {"Bash": guards["Bash|Monitor"]}  # Codex has no Monitor
     out = {"SessionStart": [entry(hook("start"), 60, "startup|compact|resume")], "UserPromptSubmit": [entry(hook("prompt", codex), 60)],
            "PreToolUse": [entry(hook("guards " + " ".join(n for n, _ in names)), sum(t for _, t in names), m) for m, names in guards.items()]}
     if not codex:
         out["Stop"] = [entry(hook(f"watch {WATCH}"), WATCH, asyncRewake=True)]
-    return {"hooks": out}
+    return {"hooks": out} if codex else {"modules": ["./idle.ts"], "hooks": out}
 
 
 def skill(text: str, title: str, description: str, preface: str) -> str:
@@ -203,6 +203,16 @@ def require_new_version(dest: Path, extra: tuple[str, ...]) -> None:
                           f"and write it in CHANGELOG.md. Changed: {', '.join(changed[:10])}. The earlier build is not touched")
 
 
+def behind(repo: Path) -> str:
+    """A plugin installed from dist/ gets what is there, not what is built in the repository. dist/ is not rebuilt by itself: the hooks of an open chat run right from it."""
+    try:
+        there = json.loads((repo / "dist/plugins" / NAME / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return ""
+    ours = json.loads((PARTS / "plugin.json.in").read_text(encoding="utf-8"))["version"]
+    return "" if there == ours else f"dist/ still has {there}, an update from it will not bring {ours}. When this version is checked: python3 tools/plugin/build.py dist"
+
+
 def stale() -> list[str]:
     """Files of the committed plugin that differ from what the sources give now."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -244,6 +254,8 @@ def main(argv=None) -> int:
         if dest != REPO:  # here it is rebuilt all the time while the work goes on
             require_new_version(dest, tuple(args.extra))
         print(f"plugin: {build(dest, tuple(args.extra))}")
+        if dest == REPO and (old := behind(REPO)):
+            print(old)
     except Refused as e:
         print(f"build: {e}", file=sys.stderr)
         return 1

@@ -75,6 +75,11 @@ pub fn reap_if_dead(handle: &str) -> bool {
     let Some(_held) = lock(handle) else { return false };
     let meta: Value = serde_json::from_str(&meta).unwrap_or_default();
     let (pid, start) = (meta["childPid"].as_i64().unwrap_or(0) as i32, meta["childStart"].as_str().unwrap_or(""));
+    // A dead holder's child gets another parent. Still the same one — the holder is alive, and this folder is a copy or has lost its lock file.
+    let holder = meta["pid"].as_i64().unwrap_or(0) as i32;
+    if holder > 1 && sys::processes().iter().any(|p| p.0 == pid && p.1 == holder && p.2 == start) {
+        return false;
+    }
     let clean = pid <= 1 || start.is_empty() || procs::stop_tree((pid, start.into()), GRACE);
     log(&format!("{handle}: the holder crashed, the agent's processes were {}", if clean { "stopped" } else { "NOT stopped" }));
     forget(handle);

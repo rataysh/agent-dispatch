@@ -2,6 +2,98 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.5
+
+- Other examples in the hint of `--link` and in the tests. Nothing else changes.
+
+## 0.9.4
+
+- The dispatcher's chat, too, is compacted before its prompt cache expires already from 100 thousand tokens, in the terminal and in the desktop app. Claude Code does it itself; the plugin gives its number to this one chat, your other chats stay as they were. Your own `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` stays. An open chat gets it after `/reload-plugins` or a restart.
+
+## 0.9.3
+
+- A Claude agent that waits is compacted before its prompt cache expires already from 100 thousand tokens of talk; Claude Code itself does it from 200 thousand. Waking an agent whose cache has expired writes the whole talk to the cache again. Your own `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` stays as you set it. Agents already running keep the old number.
+- `dispatch tokens --pauses`: how often an agent was woken after a long pause, how much of the talk was written to the cache again and why. By role, only sums. Claude Code only.
+- A researcher can run `dispatch tokens --by-run`: before, it was told that the journals are closed.
+
+## 0.9.2
+
+- `dispatch tokens --by-run`: how many tokens the dispatcher spent, how many each lead together with its helpers, and all other chats in one line. Still only sums: a run is named by its identifier, there are no texts and no names of chats.
+
+## 0.9.1
+
+- Moving the dispatcher to another Mac: the guide no longer advises to copy the whole disk. Programs are installed anew, projects are cloned, and only what the work needs is carried over: the state, the personal folder, keys. It says what to leave behind and why. [The guide](tools/dispatch/MACHINES.md).
+
+## 0.9.0
+
+- Two Macs, one dispatcher. The main one has the chat, the questions and the board; a second one takes agents when the main one is busy, or a render while another runs. Its agents, questions and reports look the same as those here. Set up once: [the guide](tools/dispatch/MACHINES.md).
+- `dispatch start --on <name>` picks the Mac, `--heavy` marks a render or a build. `dispatch machines` shows who is connected.
+- `dispatch machines check` says whether a Mac is ready for a move of the dispatcher: programs, disk, sleep, work that is only there. It only looks.
+- The second Mac opens the connection itself, with a key that can do nothing else. Nobody connects to it from outside.
+- With one Mac nothing changes.
+
+## 0.8.0
+
+- One rule for load and heat together. A new agent and heavy work ask the same place whether they may start; what happens on a warm, hot and critical Mac is a table you can change without touching code: `python3 tools/dispatch/machine.py rules`.
+- A hot Mac (two minutes in a row): no new agents and no new heavy work, and a render that can go on from a ready frame pauses between frames. After a minute of normal everything goes on by itself. Critical: the same at once, and a loud line on the board. Builds and your own programs are never cut off.
+- An agent that cannot start now is no longer refused: it waits in a queue and starts by itself. `dispatch queue` shows who waits, `--drop N` takes one away.
+- Agents run one heavy job at a time on the whole computer. A crashed one does not hold the place.
+- The board always has a line about the computer: load, heat, what heavy work runs, who waits and for what.
+- `heat.py wait` is gone, `machine.py run` is in its place. The board has new words: in a translated board they are in English until you translate them (`dispatch page --labels`).
+
+## 0.7.3
+
+- On a Mac the dispatcher keeps a journal of heat: when the Mac became warm or hot, when it cooled down, and which heavy program ran then, with its task. `python3 tools/dispatch/heat.py log` prints it. No administrator rights, nothing to install.
+- While the Mac is warm, agents start no new heavy work (Blender, Unity builds, neural upscaling): it waits until the Mac has been normal for a minute. Light work goes on, and what already runs is not touched. The board says that it waits, which task, and until when at the latest.
+- The wait is 30 minutes at most. After that a warm Mac starts the work anyway; a hot one does not, and the agent tries again later.
+
+## 0.7.2
+
+- On a Mac a Claude researcher cannot open the recorded chats of other agents, nor yours, even from a script of its own: the system refuses. Before, only a command that named such a file was stopped. Its own chat and a chat its task names stay open; leads, workers and the dispatcher are not affected.
+- A Claude researcher loads pages of outside sites with one command that reads robots.txt first and obeys it, signs honestly with a general name, pauses between requests and does not take a lost connection for a ban. Direct `curl` and `wget` to outside sites are refused to it; local addresses, web search, page reading and browsers work as before. Every address goes with its date and result to a list next to the report. A request inside a script of its own is not seen by the guard.
+- `dispatch tokens`: how many tokens were spent on this computer, by day and model. Only sums, no texts and no names of chats.
+- An agent whose program has ended in its terminal is called so in `dispatch status`, in the dispatcher's event and on the page. Before, it looked like an agent with a question nobody could read.
+- A copy of the state folder no longer stops living agents: the terminal host took them for orphans of a crashed terminal. This part acts once the terminals open during the update are closed.
+
+## 0.7.1
+
+Safety, after the audits. Nothing to do on your side.
+
+- The guards see more of what an agent's command does: a path made of several names (`T=$S/try`); code whose command is put together from pieces, in a loop or in a function of its own; a script the command has just written or one in a temporary folder; `uv run`, `uvx`, `poetry run`, `pipenv run` with any options; `… | xargs rm` over several lines; commands of Monitor, which no guard looked at before.
+- A researcher does not read other agents' reports, chats and the dispatcher's records from code either.
+- An agent does not change another agent's plan, nor a folder named after an agent that works now.
+- `tools/replace`: the last line of a file without a line break at the end is found as often as it is there. Before, such a file could be changed in the wrong place.
+- The review of chats no longer takes your message about a brief for the dispatcher's.
+- An agent may push to a trial server in the temporary folder, named by its whole path: nothing leaves the computer.
+- A document with the blocks of `tools/replace` is not taken for an unresolved conflict at a commit.
+
+## 0.7.0
+
+- One matter, one card: while an agent's question is open, a new wording updates the same card under the same number, and an answer to the old wording is not taken for a yes to the new one. A question the dispatcher can answer itself no longer reaches you. If the agent has already stopped, the answer says how to start a new one.
+- The folders are settled before the start: what the task names and the agent could not change is said at once, a task about publishing gets the folder of the site, a task about a new project may make its folder. The dispatcher can open one more folder to a working agent without a restart; an agent cannot do it for itself.
+- Waiting is not hanging: an agent says what it waits for and until when, and nobody hurries it. A silent one is first reminded by itself; the dispatcher is woken only if there is no answer, once.
+- A problem that was written down says whether its protection is made. The ones that are not are shown in the backlog, the repeated ones first.
+- Stopping an agent in an ordinary folder names the changes nobody has checked, and the next agent there is told about them.
+- For agents: an exact replacement in a file that refuses when the text is not there exactly once. The report of a run has a line on what its helpers have spent. The review of chats reads Codex too and knows the starts of earlier versions.
+- Guards, after an independent check of 0.6.5: a command after a program given as a heredoc is seen again, copying into an allowed folder is no longer refused, and a researcher does not get to other agents' briefs through masks and recursive searches.
+
+## 0.6.5
+
+- README: the first start is rewritten for a person who never used a terminal: what to have ready, what to do when `claude` or `brew` is not found, Macs with an Intel chip, which window to leave open. The board's section is called "In progress" everywhere.
+- A Claude researcher no longer reads the briefs, reports and chats of other agents, only its own and what its task names. A Codex researcher may now read a plan its task names; before, its sandbox closed it.
+- Agents cannot change the status, brief or report of another agent, nor remove the plugin's state folder by a slip.
+- The guards see a command joined from pieces inside `python3 -c`, a program given to `python3` or `node` as a heredoc, and `nodemon --exec=…`.
+- Work in an ordinary folder: the agent is told which card and checks count, and a commit it names is looked up in that folder, not in the plugin's copy.
+
+## 0.6.4
+
+- The board: an answer pasted into the chat takes its card off "Waiting for you" by itself. Before, a card without a number stayed until the dispatcher remembered it. Your words are kept until something came of them: the dispatcher is woken if it ends its turn without that.
+- "What is waiting for me" names cards without a number too.
+
+## 0.6.3
+
+- The board: every web address in a card, in "In progress" and in the next steps can be pressed and opens in a new tab. A card can carry several links, each with its own name. A question with one address in it gets it as its link by itself.
+
 ## 0.6.2
 
 - Other examples in the documents and in the messages of `dispatch page --also`.
