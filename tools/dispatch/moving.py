@@ -65,6 +65,19 @@ def projects(paths) -> list[tuple]:
     return rows
 
 
+def after_power_failure(autorestart: str | None) -> tuple:
+    """Turned on is not at work: with FileVault the disk stays locked until a person types the password."""
+    name = "after a power failure"
+    if autorestart != "1":
+        return None if autorestart is None else False, name, "stays off: for a main computer switch the start on, System Settings → Energy"
+    vault = out("fdesetup", "status")
+    if vault.startswith("FileVault is On"):
+        return None, name, "turns on by itself, but waits for the password, since FileVault is on: no agent works until a person types it at this Mac"
+    if vault.startswith("FileVault is Off"):
+        return True, name, "turns on by itself"
+    return None, name, "turns on by itself; FileVault did not answer: if it is on, the Mac waits for the password and no agent works"
+
+
 def sleeps() -> list[tuple]:
     """A main computer that falls asleep takes the chat, the board and the agents with it."""
     if not shutil.which("pmset"):
@@ -72,7 +85,7 @@ def sleeps() -> list[tuple]:
     said = re.search(r"AC Power:(.*?)(?:\n\S|\Z)", out("pmset", "-g", "custom") + "\n", re.S)
     values = dict(re.findall(r"^\s*(\w+)\s+(\d+)\s*$", said[1], re.M)) if said else {}
     return [(None if values.get("sleep") is None else values["sleep"] == "0", "sleep on power", {"0": "does not fall asleep by itself"}.get(values.get("sleep"), "it falls asleep: on the main computer switch it off, System Settings → Energy")),
-            (None if values.get("autorestart") is None else values["autorestart"] == "1", "after a power failure", "starts by itself" if values.get("autorestart") == "1" else "stays off: for a main computer switch the start on, System Settings → Energy")]
+            after_power_failure(values.get("autorestart"))]
 
 
 def disk(paths) -> list[tuple]:

@@ -59,7 +59,7 @@ Only what the work needs, not the whole disk. A full copy brings caches, old cop
    - of a cloned project only what git ignores and the work needs, a local database for example;
    - `CLAUDE.md`, `settings.json`, `skills` and `plugins` from `~/.claude`, before Claude Code is first opened there; of the chats only the dispatcher's, the rest is history.
 5. **Keys** are the person's step. macOS does not open a keychain of another Mac while its file is called `login.keychain-db`; under another name it opens with the old password. Move single entries from it into the new login keychain, or sign in again.
-6. **New:** sign-ins, `dispatch machines check`, power settings (no sleep, start after a power failure), `dispatch on`, the appointment, the board's mode anew, one small task.
+6. **New:** sign-ins, `dispatch machines check`, power settings (no sleep, start after a power failure), `dispatch on`, the appointment, the board's mode anew, one small task. With FileVault on, the Mac does turn on after a power failure but waits for the password: no agent works until a person types it. The check says so; whether to keep FileVault is the person's decision.
 7. **The switch is on on one Mac only**, until the old one has joined as a helper: two dispatchers with one copied state would do the same work twice.
 8. **Jobs by schedule** (launchd) are switched off on the old Mac by the tool that made them, before the copy, and switched on on one Mac only. Which ones — `dispatch machines check`; which Mac — the person decides.
 9. **Old:** `dispatch page --mode local`, then "Setting up the helper", and `dispatch on`. Nothing is deleted there until the new Mac has worked for a week; then a list with sizes and where the other copy is, and the person's yes.

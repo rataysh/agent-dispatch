@@ -2,6 +2,10 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.6
+
+- `dispatch machines check` no longer promises that a Mac with FileVault starts by itself after a power failure: it turns on, but waits for the password, and no agent works until a person types it.
+
 ## 0.9.5
 
 - Other examples in the hint of `--link` and in the tests. Nothing else changes.
