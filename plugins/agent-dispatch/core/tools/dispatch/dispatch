@@ -66,8 +66,8 @@ def main(argv=None) -> int:
     s.add_argument("--queued", type=int, help=argparse.SUPPRESS)  # starts.py: this start comes from the queue
     s = sub.add_parser("queue", help="starts that wait until the computer is free or has cooled down; they begin by themselves")
     s.add_argument("--drop", type=int, metavar="N", help="take this start out of the queue")
-    s = sub.add_parser("machines", help="two computers with one dispatcher (MACHINES.md): show; add, remove — on the main one; join, leave — on the helper; check — is this computer ready for a move, only looks")
-    s.add_argument("what", nargs="?", default="show", choices=("show", "add", "remove", "join", "leave", "check"))
+    s = sub.add_parser("machines", help="two computers with one dispatcher (MACHINES.md): show; add, remove — on the main one; join, leave — on the helper; update — the main one tells the helper to update the plugin; check — is this computer ready for a move, only looks")
+    s.add_argument("what", nargs="?", default="show", choices=("show", "add", "remove", "join", "leave", "update", "check"))
     s.add_argument("--name", help="the helper's name")
     s.add_argument("--key", metavar="FILE", help="add — its public key; join — its private key, by default " + joining.USUAL_KEY)
     s.add_argument("--to", action="append", default=[], metavar="USER@ADDRESS", help="join: the main computer; again — another address of it")

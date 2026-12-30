@@ -59,7 +59,7 @@ def hooks(codex: bool) -> dict:
         guards.setdefault(row["matcher"], []).extend(found)
     if codex:
         guards = {"Bash": guards["Bash|Monitor"]}  # Codex has no Monitor
-    out = {"SessionStart": [entry(hook("start"), 60, "startup|compact|resume")], "UserPromptSubmit": [entry(hook("prompt", codex), 60)],
+    out = {"SessionStart": [entry(hook("start", codex), 60, "startup|compact|resume")], "UserPromptSubmit": [entry(hook("prompt", codex), 60)],
            "PreToolUse": [entry(hook("guards " + " ".join(n for n, _ in names)), sum(t for _, t in names), m) for m, names in guards.items()]}
     if not codex:
         out["Stop"] = [entry(hook(f"watch {WATCH}"), WATCH, asyncRewake=True)]

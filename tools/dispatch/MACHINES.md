@@ -8,9 +8,11 @@ Sign-ins, keys, access rules and the settings of macOS are the person's steps: y
 
 - Each Mac has the whole tool, a state folder and clones of its own. The state is **never shared** by a cloud folder or a network disk: locks, terminals and processes belong to one computer.
 - The helper calls the main Mac over ssh and keeps the line. Every few seconds it hands over its runs, statuses, reports and problems and takes orders: start, message, consent, stop, merge, "show the screen", "give this file". The main Mac never connects to the helper, so a laptop needs no open door.
-- The helper's process is started by the person's own session there, so its agents see the keychain and the folders as always. A session opened over ssh does not: do not start agents that way.
-- The key opens one command on the main Mac ([link.py](link.py)): no shell, no tunnel. The helper can write only about its own runs.
+- The helper's process belongs to the person's own session there, so its agents see the keychain as always. macOS starts it after sign-in and again after a crash (a LaunchAgent, `agent-dispatch.link.…` in `~/Library/LaunchAgents`; in System Settings → General → Login Items it is "sh" or "python3"). After sleep the line comes back by itself. `dispatch off`, `dispatch machines leave` and removing the plugin from Claude Code take the job away; with Codex say `dispatch machines leave` before removing it. A session opened over ssh has no keychain: do not start agents that way.
+- It is not the Terminal, so macOS asks once whether python3 may open Documents (Desktop, another disk) if projects are there: the person presses Allow. Until then `dispatch machines` names the project and the switch; a new Python may be asked about again.
+- The key opens one command on the main Mac ([link.py](link.py)): no shell, no tunnel. Only this key is ever used, whatever other keys the ssh config and the agent of the helper hold ([ssh_line.py](ssh_line.py)). The helper can write only about its own runs.
 - An agent there stands at a question: `dispatch screen <run>` on the main Mac reads its screen; to type there, `dispatch attach` on the helper. A picture or another small file that is not in git: `dispatch file <run> <path>`, up to 8 MB. Both come by the same connection.
+- **Updates:** the main Mac has a newer version — the helper updates itself from the place its plugin was installed from, when no agent works there and no start or merge is under way, and connects again. At once: `dispatch machines update`. The order carries no address, no version and no code. An agent that stands at a question does not hold it up: a running agent keeps the version it began with. It did not work, or nothing newer is published yet — the next try in half an hour; `dispatch machines` shows both versions and what the update does. Installed for Codex only — by hand there. Installed for both programs — update the Codex one by hand too. A main Mac that works from a clone of the repository has no version to compare: only `dispatch machines update`.
 - Work comes back through git: an agent on the helper merges as anywhere, and the main Mac then brings its own folder of the project up to date.
 
 ## Where a start goes
@@ -25,12 +27,14 @@ Sign-ins, keys, access rules and the settings of macOS are the person's steps: y
 
 | What | What happens |
 | --- | --- |
-| The helper sleeps or is out of the network | its agents wait or go on there; after 3 minutes the dispatcher is told once; `status` says how old the news is. The line comes back by itself |
+| The helper is silent | its agents wait or go on there; after 3 minutes the dispatcher is told once, with the likely reason (asleep or offline · on, but nobody has signed in or its process is stopped · switched off there) and one step; `status` says how old the news is. The line comes back by itself |
+| "the main computer answered, but it was not the dispatcher" | an ordinary shell answered: the line of the key in `~/.ssh/authorized_keys` on the main Mac is not the one `dispatch machines add` prints |
+| An update breaks off in the middle | it is finished before the process starts again |
 | An order while it is away | refused at once, "nothing was done"; a start that chose the helper by itself waits in the queue |
 | An order the helper took but had not begun | begins only while the dispatcher still waits for it, never hours later |
 | The helper is gone for good | `dispatch machines remove --name <name> --force`: its runs are marked stopped, their questions closed |
 | The line breaks in the middle of an order | it is done at most once; `status` shows whether it was |
-| The helper was restarted | its agents are gone, as on any Mac. Its process starts with the next chat opened in the person's folder there, or with `dispatch machines` |
+| The helper was restarted | its agents are gone, as on any Mac. Its process starts when the person signs in; before that nobody can reach it |
 | The main Mac is broken | on the helper `dispatch machines leave`, then appoint the dispatcher there: runs that were on it stay |
 
 A closed lid puts a laptop to sleep whatever runs. While agents work, the helper does not fall asleep by itself.
@@ -45,7 +49,7 @@ The main Mac works already. On both the same version of the plugin, the same lis
 4. **Main:** `dispatch machines add --name <name> --key <file.pub>` prints one line; the person puts it at the end of `~/.ssh/authorized_keys` (folder 700, file 600).
 5. **Helper:** once by hand `ssh -i ~/.ssh/agent-dispatch-link <user>@<address>`. The fingerprint must be the one the main Mac shows with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`; then `yes`. No shell opens: that is right, Ctrl-C.
 6. **Helper:** no agents at work; `dispatch machines join --name <name> --to <user>@<address>`. Another address of the same Mac — `--to` once more, after step 5 for it too.
-7. `dispatch machines` on both says "connected". A small task with `--on <name>` proves the rest: sign-ins, permissions, the merge.
+7. A window of macOS may ask on the helper whether python3 may open Documents: Allow. `dispatch machines` on both says "connected", on the helper also "it starts by itself after sign-in". A small task with `--on <name>` proves the rest: sign-ins, permissions, the merge.
 
 ## Moving the dispatcher to another Mac
 

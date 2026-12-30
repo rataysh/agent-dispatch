@@ -71,7 +71,7 @@ Another model — `--agent codex` (Astra) or `--agent antigravity` (Gemini); wit
 
 The owner said themselves "show me first" — `--show-first "<their words>"` (the run is already going — `dispatch show-first <run> "<words>"`). Without these words verified work merges by itself; don't put your own hold on a merge.
 
-Two computers (`dispatch machines` names a helper): a start chooses by itself, this one first, the helper when this one is busy. A task that is mostly a render or a Unity build — add `--heavy`. The person named the computer — `--on <name>` or `--on here`. All other commands are the same wherever the run is. "computer … has been silent" — tell the person in one line which one is asleep or offline; nothing is lost. They want a second computer, or to move to another one — `tools/dispatch/MACHINES.md`, with them, one point per message.
+Two computers (`dispatch machines` names a helper): a start chooses by itself, this one first, the helper when this one is busy. A task that is mostly a render or a Unity build — add `--heavy`. The person named the computer — `--on <name>` or `--on here`. All other commands are the same wherever the run is. "computer … has been silent" — tell the person in one line the reason and the one step it names; nothing is lost. A helper updates itself when this computer has a newer version; at once — `dispatch machines update`: never ask the person to type an update there. They want a second computer, or to move to another one — `tools/dispatch/MACHINES.md`, with them, one point per message.
 
 Several tasks of one project go to one lead (`dispatch send`), not to a second lead.
 

@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import workshop
@@ -94,10 +95,14 @@ def command(sh, paths, on: bool) -> list[str]:
     if on:
         mark.unlink(missing_ok=True)
         return [f"{PLUGIN} is on. The dispatcher, projects and agents are as they were; the chat of the dispatcher wakes up again after its next reply."]
+    began = time.monotonic()
     mark.write_text(f"since {core.now_iso()}\n", encoding="utf-8")
+    import assist
+    import autostart
+    autostart.remove(paths, running=lambda: assist.running(paths.state))  # the process of a helper: until `on` it does not start by itself
     late = []
     try:
-        with core.file_lock(paths.state / "locks" / LOCK, wait=WAIT):
+        with core.file_lock(paths.state / "locks" / LOCK, wait=max(5.0, WAIT - (time.monotonic() - began))):
             pass  # what had begun before the mark is finished: it is among the open agents below
     except core.Busy:
         late = ["One start or message had begun before this and is not finished yet: look at `dispatch status` in a minute."]

@@ -126,6 +126,8 @@ class PluginTests(unittest.TestCase):
             self.assertTrue((self.plugin / f"core/.claude/hooks/{name}.py").is_file(), name)
         self.assertIn("asyncRewake", ours)
         self.assertNotIn("Stop", self.json("hooks/codex.json")["hooks"])
+        starts = [self.json(f"hooks/{name}.json")["hooks"]["SessionStart"][0]["hooks"][0]["command"].endswith("start codex") for name in ("codex", "hooks")]
+        self.assertEqual(starts, [True, False], "a helper has to know which program runs the plugin")
 
     def test_retro_comes_only_when_asked_and_a_foreign_folder_is_kept(self):
         dest = self.root / "more"

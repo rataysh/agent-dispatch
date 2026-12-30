@@ -3,9 +3,10 @@
 
     assist.py ensure <state>        start it if this computer is a helper and nobody is at work
     assist.py serve <state>         the process itself: one per state folder
+    assist.py renew <state>         update the plugin (renew.py); place — look what is installed
     assist.py do <state> <order>    one order in a process of its own: a long check of a merge holds nothing up, a restart of `serve` breaks nothing off
 
-It is started from the person's own session (a chat, a command), so the agents have the keychain and the folders as always. What the orders do — errands.py, what is told — helper_word.py.
+It belongs to the person's own session, so the agents have the keychain as always: launchd starts it after sign-in (autostart.py), where that is not possible a chat or a command does. What the orders do — errands.py, what is told — helper_word.py.
 """
 from __future__ import annotations
 
@@ -21,17 +22,20 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import autostart  # noqa: E402
 import dispatch_core as core  # noqa: E402
 import errands  # noqa: E402
+import folder_access  # noqa: E402
 import helper_word  # noqa: E402
 import machines  # noqa: E402
+import renew  # noqa: E402
+import ssh_line  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SWEEP_AGAIN = 300.0
 TICK = 3.0  # seconds between two words
 ANSWER = 40.0  # so long the main computer may think
 RETRY = (3.0, 5.0, 10.0, 20.0, 30.0)
-SSH = ("-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3", "-o", "StrictHostKeyChecking=yes", "-o", "IdentitiesOnly=yes")
 
 
 def folder(state: Path) -> Path:
@@ -54,7 +58,7 @@ def running(state: Path) -> bool:
 
 def ensure(paths) -> None:
     with contextlib.suppress(OSError):
-        if machines.helper(paths.state) and not core.is_off(paths) and not running(paths.state):
+        if machines.helper(paths.state) and not core.is_off(paths) and not autostart.ensure(paths) and not running(paths.state):
             env = {k: v for k, v in os.environ.items() if k == "UML_LINK" or not k.startswith(("UML_", "CLAUDE_CODE_"))}
             subprocess.Popen([sys.executable, "-B", str(Path(paths.hub) / "tools/dispatch/assist.py"), "serve", str(paths.state)], cwd="/", env=env, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -67,10 +71,10 @@ def line(paths) -> str:
     if core.is_off(paths):
         return f"{head}: switched off here, it takes no work. `dispatch on`"
     if not running(paths.state):
-        return f"{head}: its process does not run. It starts with this command or with a chat in the person's folder: look again in a few seconds"
+        return f"{head}: its process does not run. This command has just started it: look again in a few seconds"
     if time.time() - (it.get("heard") or 0) < machines.QUIET:
-        return f"{head}: connected" + (f"; the main one did not take: {'; '.join(it['refused'])}" if it.get("refused") else "")
-    return f"{head}: NOT connected" + (f" since {machines.hour(it['heard'])}" if it.get("heard") else "") + f": {it.get('trouble') or 'no answer yet'}"
+        return f"{head}: connected, version {machines.version(paths) or 'of a clone'}{autostart.line(paths)}" + (f"; {said}" if (said := renew.text(paths)) else "") + (f"; the main one did not take: {'; '.join(it['refused'])}" if it.get("refused") else "")
+    return f"{head}: NOT connected" + (f" since {machines.hour(it['heard'])}" if it.get("heard") else "") + f": {it.get('trouble') or 'no answer yet'}{autostart.line(paths)}"
 
 
 def code() -> tuple:
@@ -93,7 +97,7 @@ def begin(paths, path: Path):
 def command(me: dict, to: str) -> list[str]:
     if os.environ.get("UML_LINK"):  # tests: a process of this computer instead of ssh
         return json.loads(os.environ["UML_LINK"])
-    return ["ssh", *SSH, "-i", str(Path(me["key"]).expanduser()), to, "link"]  # which command runs there, the main computer decides
+    return ssh_line.command(me["key"], to)
 
 
 class Line:
@@ -116,14 +120,27 @@ class Line:
                 raise ConnectionError("no answer")
             chunk = os.read(self.p.stdout.fileno(), 1 << 16)
             if not chunk:
-                self.errors.seek(0)
-                raise ConnectionError(core.clip(self.errors.read().decode(errors="replace"), 300) or "the connection is closed")
+                raise ConnectionError(self.wrong(self.buf))
             self.buf += chunk
         text, self.buf = self.buf.split(b"\n", 1)
-        answer = json.loads(text)
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            answer = None
+        if not isinstance(answer, dict):  # a greeting of a shell
+            raise ConnectionError(self.wrong(text, ran=True))
         if answer.get("error"):
             raise ConnectionError(f"the main computer refuses: {core.clip(answer['error'], 300)}")
         return answer
+
+    def wrong(self, came: bytes, ran: bool = False) -> str:
+        """The other end is not link.py, or there is no other end."""
+        code = None
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            code = None if ran else self.p.wait(3)
+        self.errors.seek(0)
+        said = (came if ran or code in (None, 0) and not came.strip() else self.errors.read() + came).decode(errors="replace")  # an ordinary end: ssh's own warnings mean nothing
+        return ssh_line.plain(said, code)
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -150,9 +167,9 @@ class Awake:
             self.p = None
 
 
-def talk(paths, me: dict, line_: Line, own: dict, stay, note, awake: Awake, sh=None, sleep=time.sleep, wall=time.time) -> None:
+def talk(paths, me: dict, line_: Line, own: dict, stay, note, awake: Awake, keeper: renew.Keeper, access=None, sh=None, sleep=time.sleep, wall=time.time) -> None:
     """While the connection lives. A break — ConnectionError."""
-    word = helper_word.Word(sh or core.Shell(), paths, me)
+    word = helper_word.Word(sh or core.Shell(), paths, me, access)
     while stay():
         errands.work_off(paths, own, wall(), lambda path: begin(paths, path))
         # the results first, the state after them: whoever hears "started" finds the run
@@ -170,9 +187,17 @@ def talk(paths, me: dict, line_: Line, own: dict, stay, note, awake: Awake, sh=N
         with contextlib.suppress(core.Busy):
             errands.take_answers(paths, answer.get("answered") or [])
         errands.work_off(paths, own, wall(), lambda path: begin(paths, path))
+        renew.hint(paths, answer.get("version"))
+        keeper.step(word.working)
         end = time.monotonic() + TICK
         while time.monotonic() < end and not any(p.poll() is not None for p in own.values()):
             sleep(0.2)
+    if why := parting(paths, keeper):  # so that the main computer does not guess
+        line_.ask({"v": machines.PROTOCOL, "at": wall(), "bye": why}, 5.0)
+
+
+def parting(paths, keeper: renew.Keeper) -> str:
+    return "left" if not machines.helper(paths.state) else "off" if core.is_off(paths) else "gone" if keeper.gone() else ""
 
 
 def upkeep(paths, sweeper: list) -> None:
@@ -187,52 +212,64 @@ def upkeep(paths, sweeper: list) -> None:
 
 def serve(paths, sleep=time.sleep) -> int:
     folder(paths.state).mkdir(mode=0o700, parents=True, exist_ok=True)
-    made, own, sweeper, awake, tries = code(), {}, [], Awake(), 0
-    try:
-        with core.file_lock(folder(paths.state) / "lock", wait=2):
+    kept, made, keeper = bool(os.environ.pop(autostart.KEPT, "")), code(), renew.Keeper(paths)  # kept — launchd's own process
+    access = folder_access.Access(paths, kept)
+    autostart.ensure(paths, kept)
+
+    def wanted() -> bool:
+        return bool(machines.helper(paths.state)) and not core.is_off(paths) and paths.runs.is_dir()
+    while wanted():
+        access.look()
+        with contextlib.suppress(core.Busy), core.file_lock(folder(paths.state) / "lock", wait=2):
             me = machines.helper(paths.state)
-
-            def stay() -> bool:
-                upkeep(paths, sweeper)
-                return bool(me) and machines.helper(paths.state) == me and not core.is_off(paths) and paths.runs.is_dir() and code() == made
-
-            def note(**kv) -> None:
-                core.write_json(folder(paths.state) / "now.json", {**(core.read_json(folder(paths.state) / "now.json", None) or {}), **kv, "pid": os.getpid()})
-            while stay():
-                to = me["to"][tries % len(me["to"])]
-                with tempfile.TemporaryFile() as errors:
-                    line_, heard = None, []
-
-                    def told(to=to, answers=heard, **kv) -> None:
-                        answers.append(to)
-                        note(**kv)
-                    try:
-                        line_ = Line(command(me, to), errors)
-                        talk(paths, me, line_, own, stay, told, awake, sleep=sleep)
-                    except (ConnectionError, ValueError, OSError, AttributeError) as e:
-                        note(trouble=f"{to}: {core.clip(str(e), 300)}")
-                        tries = tries if heard else tries + 1  # the address that worked is tried again first
-                        pause = RETRY[0 if heard else min(tries, len(RETRY)) - 1]
-                        end = time.monotonic() + pause
-                        while time.monotonic() < end and stay():
-                            errands.work_off(paths, own, time.time(), lambda path: begin(paths, path))
-                            sleep(1.0)
-                    finally:
-                        if line_:
-                            line_.close()
-            awake.keep(False)
-    except core.Busy:
-        return 0
-    now = machines.helper(paths.state)
-    if now and not core.is_off(paths) and paths.runs.is_dir() and (code() != made or now != me) and (HERE / "assist.py").is_file():  # updated, or joined anew: go on with that; the orders under way are processes of their own
-        while made != (made := code()):
-            sleep(2.0)  # the engine is still being written
-        os.execv(sys.executable, [sys.executable, "-B", str(HERE / "assist.py"), "serve", str(paths.state)])
+            keep_line(paths, me, keeper, access, lambda me=me: machines.helper(paths.state) == me and wanted() and code() == made, sleep)
+            break
+        if not kept:
+            return 0  # another one is at work; launchd's waits for its turn
+    if wanted() and not keeper.gone() and (HERE / "assist.py").is_file():  # updated, or joined anew: go on with that; the orders under way are processes of their own
+        renew.settle(paths, made, code, keeper.version, sleep)
+        os.execve(sys.executable, [sys.executable, "-B", str(HERE / "assist.py"), "serve", str(paths.state)], {**os.environ, **({autostart.KEPT: "1"} if kept else {})})
+    autostart.remove(paths, mine=kept)
     return 0
 
 
+def keep_line(paths, me: dict, keeper: renew.Keeper, access, same, sleep) -> None:
+    """Call the main computer again and again while this one is its helper and the code is the same."""
+    own, sweeper, awake, tries = {}, [], Awake(), 0
+
+    def stay() -> bool:
+        upkeep(paths, sweeper)
+        return same() and not keeper.gone()
+
+    def note(**kv) -> None:
+        core.write_json(folder(paths.state) / "now.json", {**(core.read_json(folder(paths.state) / "now.json", None) or {}), **kv, "pid": os.getpid()})
+    while stay():
+        to = me["to"][tries % len(me["to"])]
+        with tempfile.TemporaryFile() as errors:
+            line_, heard = None, []
+
+            def told(to=to, answers=heard, **kv) -> None:
+                answers.append(to)
+                note(**kv)
+            try:
+                line_ = Line(command(me, to), errors)
+                talk(paths, me, line_, own, stay, told, awake, keeper, access, sleep=sleep)
+            except (ConnectionError, ValueError, OSError, AttributeError) as e:
+                note(trouble=f"{to}: {core.clip(str(e), 600)}")
+                tries = tries if heard else tries + 1  # the address that worked is tried again first
+                pause = RETRY[0 if heard else min(tries, len(RETRY)) - 1]
+                end = time.monotonic() + pause
+                while time.monotonic() < end and stay():
+                    errands.work_off(paths, own, time.time(), lambda path: begin(paths, path))
+                    sleep(1.0)
+            finally:
+                if line_:
+                    line_.close()
+    awake.keep(False)
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("ensure", "serve", "do", "sweep"):
+    if len(argv) < 2 or argv[0] not in ("ensure", "serve", "do", "sweep", "renew", "place"):
         print("assist: a person needs `dispatch machines`", file=sys.stderr)
         return 2
     state = Path(argv[1])
@@ -241,6 +278,11 @@ def main(argv: list[str]) -> int:
         ensure(paths)
     elif argv[0] == "serve":
         return serve(paths)
+    elif argv[0] == "renew":
+        return renew.do(paths)
+    elif argv[0] == "place":
+        with contextlib.suppress(renew.Wrong):
+            renew.look(paths)
     elif argv[0] == "do":
         return errands.do(paths, Path(argv[2]))
     else:

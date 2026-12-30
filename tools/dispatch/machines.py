@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import dispatch_core as core
+import silence
 
 PROTOCOL = 1
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,30}")
@@ -44,7 +45,7 @@ def seen(state: Path, name: str) -> float:
 
 
 def connected(state: Path, name: str, now: float | None = None) -> bool:
-    return (time.time() if now is None else now) - seen(state, name) < QUIET
+    return (time.time() if now is None else now) - seen(state, name) < QUIET and not info(state, name).get("bye")
 
 
 def away(state: Path, run: dict, now: float | None = None) -> bool:
@@ -119,14 +120,28 @@ def lines(paths, now: float | None = None) -> list[str]:
         if not it:
             out.append(f"Computer {name}: added, has not connected yet: there — `dispatch machines join`")
         elif not connected(paths.state, name, now):
-            out.append(f"Computer {name}: silent since {hour(seen(paths.state, name))}. Switched on, awake and in the network? There: `dispatch machines`")
+            out.append(f"Computer {name}: silent since {hour(seen(paths.state, name))}: {silence.why(it)}")
         else:
             can = it.get("can") or {}
             skew = it.get("skew") or 0
             out.append(f"Computer {name}: connected · a new agent {(can.get('agent') or {}).get('line') or 'not known'}" + (f" · heavy work now: {can['holder']}" if can.get("holder") else "")
-                       + (f" · version {it.get('version')}, here {version(paths)}: update the older one" if it.get("version") != version(paths) else "")
+                       + versions(it, version(paths))
                        + (f" · its clock is {abs(skew):.0f} s apart from ours: switch on the automatic time" if abs(skew) > SKEW else ""))
     return out
+
+
+def versions(it: dict, here: str) -> str:
+    """Both, always: whoever looks here wants to know whether the update has come."""
+    import renew
+    there, said = it.get("version") or "", it.get("renew") or ""
+    if not (there or here):
+        return ""
+    out_ = f" · version {there or 'not known'}, here {here or 'a workshop of its own'}"
+    if renew.newer(here, there):
+        out_ += "" if said else ": it takes the new one by itself" if it.get("kept") is not None else ": too old to update by itself, the last time by hand there"
+    elif renew.newer(there, here):
+        out_ += ": update this one"
+    return out_ + (f" · {said}" if said else "") + (" · after a restart it does NOT start by itself: there `dispatch machines`" if it.get("kept") is False else "")
 
 
 def version(paths) -> str:
@@ -144,7 +159,7 @@ def events(paths, seen_: dict, now: float) -> list[str]:
         elif name not in told and now - seen(paths.state, name) > GONE and (there := [r["run_id"] for r in live if r["machine"] == name]):
             told.append(name)
             out.append(f"computer {name} has been silent since {hour(seen(paths.state, name))}, with {', '.join(there)} on it: they go on or sleep with it, nothing reaches them until it is back. "
-                       "Tell the person: is it asleep, closed or out of the network?")
+                       f"Tell the person in one line: {silence.why(info(paths.state, name))}")
     return out
 
 

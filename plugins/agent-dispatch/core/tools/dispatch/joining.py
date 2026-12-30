@@ -11,8 +11,10 @@ import sys
 import time
 from pathlib import Path
 
+import autostart
 import dispatch_core as core
 import errands
+import orders
 import machines
 import workshop
 
@@ -115,14 +117,27 @@ def join(paths, name: str | None, to: list[str], key: str | None, sh=None) -> li
 
 
 def leave(paths) -> list[str]:
+    import assist
     me = machines.helper(paths.state)
     if not me:
         raise core.DispatchError("this computer is not a helper")
     (paths.state / "helper.json").replace(paths.state / "helper-left.json")
     errands.give_up(paths)
+    autostart.remove(paths, running=lambda: assist.running(paths.state))
     live = [r["run_id"] for r in core.load_runs(paths) if r.get("state") in core.ACTIVE_RUN_STATES]
     return ["This computer is on its own again. Appoint its dispatcher as before; first make sure that the other computer is switched off or has `dispatch off`: two dispatchers would do the same work twice.",
             *([f"Agents that go on here and are yours now: {', '.join(live)}"] if live else [])]
+
+
+def update(paths, name: str | None) -> list[str]:
+    """Tell the helpers to update the plugin. Nothing goes with the order: from where, they know themselves."""
+    if machines.helper(paths.state):
+        raise core.DispatchError("this order is given on the main computer; this one updates by itself when the main one is newer")
+    if not (names := [name] if name else machines.names(paths.state)):
+        raise core.DispatchError("no second computer")
+    if name and name not in machines.names(paths.state):
+        raise core.DispatchError(f"no computer {name}")
+    return [f"{n}: {orders.do(paths, n, 'update', {})}" for n in names]
 
 
 def show(paths) -> list[str]:
@@ -140,5 +155,5 @@ def command(paths, a) -> list[str]:
         return moving.report(paths)
     if a.what in ("add", "remove") and not a.name:
         raise core.DispatchError(f"machines {a.what}: --name <name>")
-    return {"show": lambda: show(paths), "add": lambda: add(paths, a.name, a.key), "remove": lambda: remove(paths, a.name, a.force), "join": lambda: join(paths, a.name, a.to, a.key),
+    return {"show": lambda: show(paths), "add": lambda: add(paths, a.name, a.key), "remove": lambda: remove(paths, a.name, a.force), "join": lambda: join(paths, a.name, a.to, a.key), "update": lambda: update(paths, a.name),
             "leave": lambda: leave(paths)}[a.what]()

@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" start",
+            "command": "[ ! -f \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" ] || sh \"${CLAUDE_PLUGIN_ROOT}/hooks/hook.sh\" start codex",
             "timeout": 60
           }
         ]

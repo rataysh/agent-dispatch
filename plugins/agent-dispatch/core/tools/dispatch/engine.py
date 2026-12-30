@@ -31,6 +31,7 @@ import switch  # noqa: E402
 import workshop  # noqa: E402
 from personal import version_of  # noqa: E402
 
+UNFINISHED = "core.unfinished"  # beside the engine while a version is being put into it: the path of that version's engine.py. It stays after a crash, and the next start finishes the work
 MARK = "engine.json"  # in the root of the engine and of every copy of it: {"home", "version", "build", "personal"}
 STATE = f"~/.local/state/{workshop.BASE}-plugin"
 COPIES = f"~/agent-copies/{workshop.BASE}-plugin"
@@ -135,6 +136,8 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
     else:
         core = {rel: engine / rel for rel in have if rel not in (*was.get("personal", []), MARK, workshop.FILE, "CLAUDE.md")}
     mine = {rel: p for rel, p in personal.files(home).items() if rel not in core}
+    if source:
+        put(engine.parent / UNFINISHED, str(source / "tools/dispatch/engine.py").encode())
     for rel, path in (*core.items(), *mine.items()):
         if path != engine / rel and rel != "CLAUDE.md":
             put(engine / rel, path.read_bytes(), 0o755 if os.access(path, os.X_OK) else 0o644)
@@ -157,6 +160,7 @@ def build(engine: Path, source: Path | None, version: str) -> bool:
     if changed or fresh:
         git(engine, "fetch", "-q", "origin")
     if source:
+        (engine.parent / UNFINISHED).unlink(missing_ok=True)
         ready_made(engine, source)
     return changed
 
@@ -280,13 +284,9 @@ def main(argv: list[str]) -> int:
         data = {}
     try:
         if argv[:1] == ["refresh"]:
-            import codex_wake
+            import renew
             personal.settle(data.get("cwd"))
-            engine, source = state_dir() / "core", workshop.HUB
-            have = info(engine) or {}
-            if (have.get("version"), have.get("build")) != (version_of(source), personal.build_of(source)):
-                sync(engine, source, version_of(source))
-            codex_wake.keep_both(engine.parent)
+            renew.refresh(state_dir() / "core", workshop.HUB, codex="codex" in argv)
             return 0
         text = claim(data, argv[1] if len(argv) > 1 else "claude") if argv[:1] == ["claim"] else None
     except Exception as e:  # noqa: BLE001 — a hook never gets in the way of the person's prompt, but says what is wrong

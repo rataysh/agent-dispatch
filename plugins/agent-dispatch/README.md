@@ -109,7 +109,7 @@ If you ask to connect a repository as your own, finished work goes straight into
 
 To look at an agent's screen, ask the dispatcher for the command; leave the screen with Ctrl-].
 
-**A second Mac.** One dispatcher, two computers: the main Mac has the chat and the board, the second one takes agents when the first is busy. Tell the dispatcher "I want a second Mac to help", or "I want to move to another Mac": it goes through [the guide](core/tools/dispatch/MACHINES.md) with you. New, tried so far only inside one computer.
+**A second Mac.** One dispatcher, two computers: the main Mac has the chat and the board, the second one takes agents when the first is busy. Tell the dispatcher "I want a second Mac to help", or "I want to move to another Mac": it goes through [the guide](core/tools/dispatch/MACHINES.md) with you. The second one starts its connection by itself after sign-in and updates itself when the main one has a newer version.
 
 ## Switch off, update, remove
 
@@ -131,7 +131,9 @@ Codex:
 codex plugin marketplace upgrade agent-dispatch && codex plugin add agent-dispatch@agent-dispatch
 ```
 
-**Remove:** first ask the dispatcher what is running and to stop it, then:
+**A second Mac** updates itself from where you installed the plugin on it, when the main one is newer and no agent works there; at once — ask the dispatcher (`dispatch machines update`).
+
+**Remove:** first ask the dispatcher what is running and to stop it (on a second Mac: `dispatch machines leave`, it also takes away the job that starts its connection), then:
 
 Claude Code:
 

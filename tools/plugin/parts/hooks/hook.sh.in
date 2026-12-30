@@ -1,7 +1,7 @@
 #!/bin/sh
 # The only hook of the plugin. An ordinary chat leaves in its first lines: nothing here speaks unless the chat is the dispatcher
 # (dispatcher.json) or the person appoints it. Launched agents (UML_ROLE) have hooks of their own.
-#   hook.sh prompt [codex] | start | guards <name>… | watch <seconds> | mine | switch on|off
+#   hook.sh prompt [codex] | start [codex] | guards <name>… | watch <seconds> | mine | switch on|off
 [ -n "${UML_ROLE:-}" ] && exit 0
 # A chat opened in the person's own folder (hub.json, no dispatcher code of its own) works with that folder and the state it names:
 # the same rule as personal.settle. Anyone can put a hub.json into a repository, so it counts only if the state is right in
@@ -69,7 +69,7 @@ esac
 [ -e "$state/off" ] && exit 0
 # this computer helps another one: any chat here keeps its connection and its version of the tool alive
 if [ "$event" = start ] && [ -f "$state/helper.json" ]; then
-  python3 -B "$root/core/tools/dispatch/engine.py" refresh
+  python3 -B "$root/core/tools/dispatch/engine.py" refresh "${1:-claude}"
   exit 0
 fi
 [ -f "$state/dispatcher.json" ] || exit 0

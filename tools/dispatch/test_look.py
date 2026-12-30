@@ -36,7 +36,7 @@ class TestTogether(two.Two):
         (copy / "art").mkdir()
         (copy / "art/gate.png").write_bytes(PNG)
         said = self.dispatch("file", rid, copy / "art/gate.png")
-        got = self.paths.state / "files" / rid / "gate.png"
+        got = self.paths.state / "files" / rid / "repos/toys/art/gate.png"
         self.assertIn(str(got), said)
         self.assertEqual(got.read_bytes(), PNG)
         outside = self.root / "outside.txt"
@@ -44,7 +44,7 @@ class TestTogether(two.Two):
         done = self.tried("file", rid, outside)
         self.assertEqual(done.returncode, 1)
         self.assertIn("book:", done.stderr)
-        self.assertEqual([p.name for p in got.parent.iterdir()], ["gate.png"])
+        self.assertEqual([p.name for p in (self.paths.state / "files" / rid).rglob("*")], ["repos", "toys", "art", "gate.png"])
 
     def test_the_agents_own_report_comes_to_the_main_computer(self):
         self.connect()
@@ -165,6 +165,33 @@ class TestFile(Far):
             with self.subTest(path=path), mock.patch.object(orders, "do", return_value=value), self.assertRaises(core.DispatchError):
                 look.file(self.paths, run["run_id"], path)
         self.assertFalse(list((self.paths.state / "files").rglob("*.*")))
+
+    def test_two_files_of_one_name_do_not_replace_each_other(self):
+        for name in ("a", "k"):
+            self.put(f"{name}/x.json", name.encode())
+            look.file(self.paths, "demo-2", f"{name}/x.json")
+        (self.copy / "x.json").write_text("top")
+        top = look.file(self.paths, "demo-2", "../../x.json")
+        at = self.paths.state / "files/demo-2"
+        self.assertEqual({p.relative_to(at).as_posix(): p.read_text() for p in at.rglob("*") if p.is_file()}, {"repos/toys/a/x.json": "a", "repos/toys/k/x.json": "k", "x.json": "top"})
+        self.assertEqual(top, at / "x.json")
+        full = look.file(self.paths, "demo-2", str(self.copy / "repos/toys/k/../a/x.json"))
+        self.assertEqual(full, at / "repos/toys/a/x.json", "a full path and one from the project's folder lead to the same place")
+
+    def test_a_folder_now_where_a_file_was_is_said(self):
+        self.put("a", b"x")
+        look.file(self.paths, "demo-2", "a")
+        (self.copy / "repos/toys/a").unlink()
+        self.put("a/x.json")
+        with self.assertRaisesRegex(core.DispatchError, "not saved"):
+            look.file(self.paths, "demo-2", "a/x.json")
+
+    def test_the_name_never_leads_out_of_the_runs_folder(self):
+        run = self.screen()
+        with mock.patch.object(orders, "do", return_value={"data": base64.b64encode(PNG).decode()}):
+            for path in ("/etc/x.png", "../../../../../../../../x.png", "a/../../../../../../x.png"):
+                got = look.file(self.paths, run["run_id"], path)
+                self.assertIn((self.paths.state / "files" / run["run_id"]).resolve(), got.resolve().parents, path)
 
     def test_one_run_does_not_fill_the_disk(self):
         with mock.patch.object(look, "ALL", len(PNG) + 10):

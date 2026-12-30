@@ -8,10 +8,13 @@ import contextlib
 import hashlib
 import json
 import shutil
+import time
 
+import autostart
 import dispatch_core as core
 import link
 import machines
+import renew
 
 LOOK = 15.0  # seconds: how often this computer looks at itself, its load, heat and projects
 STIRRED = 300.0
@@ -21,11 +24,12 @@ STIRRED = 300.0
 class Word:
     """What the main computer does not know yet. A new connection begins from nothing: it is told everything again."""
 
-    def __init__(self, sh, paths, me: dict):
+    def __init__(self, sh, paths, me: dict, access=None):
         self.sh, self.paths, self.me = sh, paths, me
         self.told: dict[str, object] = {}
         self.can, self.looked, self.stirred, self.walked = {}, 0.0, {}, 0.0
-        self.live = False
+        self.live, self.working = False, []
+        self.access = access
 
     def runs(self) -> list[dict]:
         """Those started since this computer became a helper: older ones are its own business."""
@@ -42,7 +46,7 @@ class Word:
         held = heavy.holder(self.paths.state)
         self.can = {**{kind: {"go": (a := machine.ask(self.paths.state, kind, 0, now)).go, "line": a.line() or "can start"} for kind in ("agent", "heavy")},
                     "holder": (held["what"] if held else "") or (heavy.waiting(self.paths.state) or [{"what": ""}])[0]["what"],
-                    "programs": [p for p, name in (("claude", "claude"), ("codex", "codex"), ("antigravity", "agy")) if shutil.which(name)], "projects": projects(self.paths)}
+                    "programs": [p for p, name in (("claude", "claude"), ("codex", "codex"), ("antigravity", "agy")) if shutil.which(name)], "projects": projects(self.paths, self.access)}
 
     def say(self, now: float) -> tuple[dict, dict]:
         """(the word, what counts as told once it is answered)"""
@@ -55,8 +59,8 @@ class Word:
             told[key] = mark
             return True
         active = [r for r in runs if core.run_live(self.paths, r, None)]
-        self.live = bool(active)
-        word = {"v": machines.PROTOCOL, "at": now, "version": machines.version(self.paths), "can": self.can, "texts": {}, "sent": {},
+        self.live, self.working = bool(active), None if active else []
+        word = {"v": machines.PROTOCOL, "at": now, "version": machines.version(self.paths), "kept": autostart.installed(self.paths), "renew": renew.text(self.paths), "can": self.can, "texts": {}, "sent": {},
                 "runs": [r for r in runs if new(f"run {r['run_id']}", hashlib.sha256(json.dumps(r, sort_keys=True).encode()).hexdigest())]}
         files = [(f"{kind}/{r['run_id']}.md", self.paths.state / kind / f"{r['run_id']}.md") for r in runs for kind in link.TEXTS]
         files += [(f"problems/{p.name}", p) for p in (self.paths.state / "problems").glob("*.md") if link.PROBLEM.fullmatch(p.name)]
@@ -80,8 +84,10 @@ class Word:
 
     def snap(self, active: list[dict], runs: list[dict]) -> dict:
         if not any(r.get("terminal") for r in runs):
+            self.working = []
             return {"terminals": {}, "agents": [], "screens": {}}
         ours, snap = {r.get("terminal") for r in runs}, core.snapshot(self.sh)
+        self.working = [r["run_id"] for r in active if at_work(self.paths, r, snap)]
         terminals = {h: t for h, t in snap["terminals"].items() if h in ours}
         panes = {t.get("paneKey") for t in terminals.values()} | {r.get("pane") for r in runs}
         screens = {}
@@ -94,7 +100,13 @@ class Word:
         return {"terminals": terminals, "agents": [a for a in snap["agents"] if a.get("paneKey") in panes], "screens": screens}
 
 
-def projects(paths) -> dict:
+def at_work(paths, run: dict, snap: dict) -> bool:
+    """An update waits for it. One that stands at a question, or whose program reports nothing, would hold it for days."""
+    state = core.settled_state(paths, run, snap)[0]
+    return state == "working" or state == "started" and time.time() - core.stamp(run.get("started")) < renew.YOUNG
+
+
+def projects(paths, access=None) -> dict:
     """{name: '' — a start is possible, or what is missing}"""
     try:
         table = core.repos.table(paths.hub)
@@ -102,6 +114,9 @@ def projects(paths) -> dict:
         return {}
     out = {}
     for name, home in table.items():
+        if access and (why := access.why(home.clone)):
+            out[name] = why
+            continue
         try:
             core.repos.require_ready(home)
             out[name] = ""

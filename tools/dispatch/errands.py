@@ -18,7 +18,8 @@ import orders as given
 
 LATE = 120.0  # an order that reached us later than that is not begun: the dispatcher has long gone on
 KEEP = 24 * 3600
-ORDERS = ("start", "send", "consent", "approve", "show-first", "reject", "scope", "stop", "merge", "screen", "file")
+ORDERS = ("start", "send", "consent", "approve", "show-first", "reject", "scope", "stop", "merge", "screen", "file", "update")
+BIG = ("start", "merge")  # an update waits for them, and they for it
 TOO_LATE = {"state": "done", "result": {"ok": False, "error": "the order came too late and was not begun"}}
 
 
@@ -55,7 +56,8 @@ def ledger(state: Path) -> list[dict]:
 
 def work_off(paths, own: dict, now: float, begin) -> None:
     """Begin what may begin and see what has ended. own — {id: process} of this process; after its restart an order is known by its pid."""
-    busy, all_ = set(), ledger(paths.state)
+    import renew
+    busy, all_, held = set(), ledger(paths.state), renew.under_way(paths.state)
     for o in all_:
         path = book(paths.state) / f"{o['id']}.json"
         if o["state"] == "begun":
@@ -75,7 +77,7 @@ def work_off(paths, own: dict, now: float, begin) -> None:
         path = book(paths.state) / f"{o['id']}.json"
         if o["state"] == "new" and now - o.get("given", o.get("at", 0)) > given.WAIT.get(o["what"], given.USUAL):
             core.write_json(path, {**o, **TOO_LATE})  # it stood behind another one, or this computer slept: the main one has given it up
-        elif o["state"] == "new" and lane(o) not in busy:
+        elif o["state"] == "new" and lane(o) not in busy and not (held and o["what"] in BIG):
             busy.add(lane(o))
             core.write_json(path, {**o, "state": "begun", "pid": None})
             own[o["id"]] = begin(path)
@@ -125,6 +127,9 @@ def carry_out(sh, paths, what: str, a: dict):
             f.flush()
             more = {k: a.get(k) for k in ("agent", "model", "effort", "show_first", "add", "only_read", "new_project") if a.get(k)}
             return core.cmd_start(sh, paths, a["project"], a["title"], f.name, a["role"], "main", a.get("scope"), a.get("done"), a.get("outside"), **more)["run_id"]
+    if what == "update":
+        import renew
+        return renew.ask(paths, a)
     run = core.load_run(paths, a["run"])
     if run.get("machine"):
         raise core.DispatchError(f"{a['run']} is not a run of this computer")

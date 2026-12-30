@@ -2,6 +2,16 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.8
+
+- **The second Mac used the wrong key.** If its ssh config or agent held another key of yours for the main Mac, that one could be used instead of the link's key: an ordinary shell answered and the connection stood still ("usage: link source_file target_file"). Now only the link's key is ever used, and an answer that is not the dispatcher's is said in plain words.
+- The second Mac connects by itself after you sign in, after a crash and after an update: no chat has to be open there. macOS shows a new login item, and may ask once whether python3 may open Documents: Allow. `dispatch off`, `dispatch machines leave` and removing the plugin take the job away (with Codex: `dispatch machines leave` first).
+- The second Mac updates itself when the main one has a newer version, from the place you installed the plugin from; it waits until no agent works there. At once: `dispatch machines update`. `dispatch machines` shows the version of both.
+- A silent second Mac: the dispatcher names the likely reason and one step.
+- An update that was cut off in the middle is finished at the next start.
+- `dispatch file` keeps the folders of the agent's copy: `a/x.json` and `k/x.json` no longer overwrite each other.
+- The second Mac has to be updated to this version by hand once more; from then on it does it itself. Installed for Codex — update that one by hand as before.
+
 ## 0.9.7
 
 - `dispatch screen <run>`: what is on an agent's screen, only reading, also for an agent on the second Mac. Before, an agent that stood at a question there could be looked at only there.

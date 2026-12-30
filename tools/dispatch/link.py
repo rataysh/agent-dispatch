@@ -23,6 +23,7 @@ import dispatch_core as core  # noqa: E402
 import machines  # noqa: E402
 import orders  # noqa: E402
 import redact  # noqa: E402
+import silence  # noqa: E402
 
 LONGEST = 64_000_000  # bytes of one line
 SILENT = 90.0  # the other end is gone without a word
@@ -124,6 +125,9 @@ def take(paths, name: str, said: dict, now: float) -> dict:
     if said.get("v") != machines.PROTOCOL:
         raise Wrong(f"another version of the connection ({said.get('v')}, here {machines.PROTOCOL}): update the plugin on both computers")
     where, refused = machines.folder(paths.state) / name, []
+    if said.get("bye") in silence.BYES:  # its last word: nothing is handed over any more
+        core.write_json(where / "info.json", {**machines.info(paths.state, name), "seen": now, "bye": said["bye"]})
+        return {"v": machines.PROTOCOL, "orders": []}
 
     def each(items, one) -> None:
         for item in items:
@@ -149,8 +153,8 @@ def take(paths, name: str, said: dict, now: float) -> dict:
         if re.fullmatch(r"[0-9]+-[0-9a-f]{12}", id_) and isinstance(result, dict):
             orders.finish(paths.state, name, id_, result)
     skew = now - said["at"] if number(said.get("at")) else 0
-    core.write_json(where / "info.json", {"seen": now, "skew": round(skew, 1), "version": str(said.get("version") or ""), "can": known(said.get("can")), "stirred": {k: v for k, v in (said.get("stirred") if isinstance(said.get("stirred"), dict) else {}).items() if number(v)}, "refused": refused[:5]})
-    return {"v": machines.PROTOCOL, "heard": list(results), "orders": [] if core.is_off(paths) else orders.hand_over(paths.state, name, now), "answered": answered(paths, name, runs), "refused": refused[:5]}
+    core.write_json(where / "info.json", {"seen": now, "skew": round(skew, 1), "version": str(said.get("version") or ""), "kept": said["kept"] if isinstance(said.get("kept"), bool) else None, "renew": core.clip(said["renew"], 500) if isinstance(said.get("renew"), str) else "", "address": (os.environ.get("SSH_CONNECTION") or "").split(" ")[0], "can": known(said.get("can")), "stirred": {k: v for k, v in (said.get("stirred") if isinstance(said.get("stirred"), dict) else {}).items() if number(v)}, "refused": refused[:5]})
+    return {"v": machines.PROTOCOL, "version": machines.version(paths), "heard": list(results), "orders": [] if core.is_off(paths) else orders.hand_over(paths.state, name, now), "answered": answered(paths, name, runs), "refused": refused[:5]}
 
 
 def read_lines(stream, silent: float):
