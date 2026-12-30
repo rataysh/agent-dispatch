@@ -22,7 +22,7 @@ MARK = "off"
 LOCK = "switch.lock"  # held while an agent is started or gets a message
 WAIT = 40.0  # the plugin's hook gives `off` 50 seconds
 # Looking, closing and taking back; all other commands start something, tell an agent something or record a consent. undo and watch look at the switch themselves
-WHILE_OFF = ("status", "inbox", "close", "attach", "stop", "clean", "reject", "show-first", "backlog", "recover", "undo", "tokens", "queue", "machines", "watch", "on", "off")
+WHILE_OFF = ("status", "inbox", "close", "attach", "screen", "file", "stop", "clean", "reject", "show-first", "backlog", "recover", "undo", "tokens", "queue", "machines", "watch", "on", "off")
 HOW = f"{PLUGIN} is switched off. Switch it on: `dispatch on`"
 
 

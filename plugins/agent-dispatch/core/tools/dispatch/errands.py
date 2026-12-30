@@ -18,7 +18,7 @@ import orders as given
 
 LATE = 120.0  # an order that reached us later than that is not begun: the dispatcher has long gone on
 KEEP = 24 * 3600
-ORDERS = ("start", "send", "consent", "approve", "show-first", "reject", "scope", "stop", "merge")
+ORDERS = ("start", "send", "consent", "approve", "show-first", "reject", "scope", "stop", "merge", "screen", "file")
 TOO_LATE = {"state": "done", "result": {"ok": False, "error": "the order came too late and was not begun"}}
 
 
@@ -145,6 +145,11 @@ def carry_out(sh, paths, what: str, a: dict):
         return reach.widen(sh, paths, a["run"], a["add"], a["why"])
     if what == "stop":
         return core.cmd_stop(sh, paths, a["run"])
+    if what == "screen":
+        return {k: v for k, v in core.screen(sh, paths, run).items() if k in ("status", "tail")}
+    if what == "file":
+        import look
+        return look.read(run, a["path"])
     if what == "merge":
         core.engine.before("merge")
         return core.cmd_merge(sh, paths, a["run"], a.get("no_checks") is True, approved=a.get("approved"), outside=a.get("outside"), new_checks=a.get("new_checks"), not_secret=a.get("not_secret"))

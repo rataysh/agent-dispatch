@@ -7,9 +7,10 @@ Sign-ins, keys, access rules and the settings of macOS are the person's steps: y
 ## How it works
 
 - Each Mac has the whole tool, a state folder and clones of its own. The state is **never shared** by a cloud folder or a network disk: locks, terminals and processes belong to one computer.
-- The helper calls the main Mac over ssh and keeps the line. Every few seconds it hands over its runs, statuses, reports and problems and takes orders: start, message, consent, stop, merge. The main Mac never connects to the helper, so a laptop needs no open door.
+- The helper calls the main Mac over ssh and keeps the line. Every few seconds it hands over its runs, statuses, reports and problems and takes orders: start, message, consent, stop, merge, "show the screen", "give this file". The main Mac never connects to the helper, so a laptop needs no open door.
 - The helper's process is started by the person's own session there, so its agents see the keychain and the folders as always. A session opened over ssh does not: do not start agents that way.
 - The key opens one command on the main Mac ([link.py](link.py)): no shell, no tunnel. The helper can write only about its own runs.
+- An agent there stands at a question: `dispatch screen <run>` on the main Mac reads its screen; to type there, `dispatch attach` on the helper. A picture or another small file that is not in git: `dispatch file <run> <path>`, up to 8 MB. Both come by the same connection.
 - Work comes back through git: an agent on the helper merges as anywhere, and the main Mac then brings its own folder of the project up to date.
 
 ## Where a start goes

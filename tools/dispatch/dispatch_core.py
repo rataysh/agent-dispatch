@@ -549,8 +549,8 @@ def new_run(sh: Shell, paths: Paths, project: str, title: str, role: str, base: 
         if home.guest:
             run.update(guest=True, notes=home.notes, trunk=home.main, remote_branch=home.remote_branch(run_id))
     run.update(zip(("agent", "model", "effort"), program))
+    (paths.state / "reports").mkdir(exist_ok=True)  # a sandbox opens one file there, not the folder
     if role == "research":
-        (paths.state / "reports").mkdir(exist_ok=True)
         run["report"] = str(paths.state / "reports" / f"{run_id}.md")
     if parent:
         run["parent"] = parent["run_id"]
@@ -893,7 +893,7 @@ def close_terminal(sh: Shell, run: dict) -> None:
 def attach_command(sh: Shell, paths: Paths, run_id: str) -> tuple[list[str], dict]:
     """A person's window into the agent's terminal: the program and its variables."""
     if (run := load_run(paths, run_id)).get("machine"):
-        raise DispatchError(f"{run_id} is on {run['machine']}: its terminal can be opened only there, `dispatch attach {run_id}`")
+        raise DispatchError(f"{run_id} is on {run['machine']}: its terminal can be opened only there, `dispatch attach {run_id}`. To read its screen from here: `dispatch screen {run_id}`")
     handle = run.get("terminal")
     if not terminals.is_own(handle):
         raise DispatchError(f"run {run_id} has no terminal")
@@ -1407,11 +1407,13 @@ def awaits_turn(paths: Paths, seen: dict, rid: str, agent: dict | None) -> tuple
 
 
 def screen(sh: Shell, paths: Paths | None, run: dict) -> dict:
-    """The last screen of its terminal; of a run on a helper — as the helper has sent it."""
+    """The last screen of its terminal without secrets; of a run on a helper — as the helper has sent it (link.py hides there)."""
+    import redact
     if run.get("machine"):
         import machines
         return machines.screen(paths.state, run) if paths else {}
-    return sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+    term = sh.term("terminal", "read", "--terminal", run["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+    return {**term, "tail": redact.screen([str(x) for x in term.get("tail") or []])}
 
 
 def closes_itself(sh: Shell, run: dict, paths: Paths | None = None) -> bool:
@@ -1425,7 +1427,7 @@ def closes_itself(sh: Shell, run: dict, paths: Paths | None = None) -> bool:
 
 def screen_reason(sh: Shell, run: dict, paths: Paths | None = None) -> str:
     """What the terminal waits for: the lines of the choice window above "1. …" on the screen. The agent's last message is no reason."""
-    unknown = "waits for an answer in its terminal, the reason on the screen is not recognised — look at the terminal"
+    unknown = f"waits for an answer in its terminal, the reason on the screen is not recognised — look: `dispatch screen {run['run_id']}`"
     try:
         term = screen(sh, paths, run)
     except DispatchError:
@@ -1433,7 +1435,7 @@ def screen_reason(sh: Shell, run: dict, paths: Paths | None = None) -> str:
     if term.get("status") == "exited":
         return "its program has ended, only the last screen is left: it will not go on by itself, a new start is needed"
     lines = [str(x).strip(" \t│┃╭╮╰╯") for x in term.get("tail") or []]
-    first = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"(?:[❯>]\s*)?1[.)]\s", lines[i])), None)
+    first = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r"(?:[❯›>]\s*)?1[.)]\s", lines[i])), None)
     if first is None:
         return unknown
     block = []

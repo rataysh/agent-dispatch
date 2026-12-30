@@ -89,7 +89,7 @@ class Word:
             state = core.agent_state(r, snap)[0]
             if state in ("waiting", "blocked", "started") or core.ended(r, snap):
                 with contextlib.suppress(core.DispatchError):
-                    term = self.sh.term("terminal", "read", "--terminal", r["terminal"], "--screen", "--limit", "60").get("terminal") or {}
+                    term = core.screen(self.sh, self.paths, r)
                     screens[r["run_id"]] = {"status": term.get("status"), "tail": term.get("tail") or []}
         return {"terminals": terminals, "agents": [a for a in snap["agents"] if a.get("paneKey") in panes], "screens": screens}
 

@@ -1,13 +1,15 @@
-"""Hides secrets and personal data in quotes. Hide first, cut later: otherwise half of a key stays."""
+"""Hides secrets and personal data in quotes (retro) and on the screens of agents (`dispatch screen`, events). Hide first, cut later: otherwise half of a key stays."""
 import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/dispatch"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from secret_search import KEYS  # noqa: E402
 import speech  # noqa: E402
 
 MASK = "[hidden]"
+FRAME = " \t│┃╭╮╰╯"
+EDGE = 40  # a screen narrower than this breaks every line: nothing is guessed there
 RULES = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY[A-Z ]*-----.*?(?:-----END [A-Z ]*PRIVATE KEY[A-Z ]*-----|\Z)", re.S),
     *KEYS.values(),
@@ -52,3 +54,25 @@ def quote(text, limit=200):
     """One line not longer than limit, already without secrets."""
     text = " ".join(redact(text).split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def screen(lines: list[str]) -> list[str]:
+    """The lines of a terminal without secrets. A key or an address that the edge has cut is put together first: neither half looks like one."""
+    lines = [re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", x) for x in lines]
+    width = max((len(x.rstrip(FRAME)) for x in lines), default=0)
+    for at in range(len(lines)):
+        words = lines[at].strip(FRAME).split()
+        pieces, last = [(at, words[-1])] if words else [], at
+        while pieces and width >= EDGE and len(lines[last].rstrip(FRAME)) >= width - 2 and last + 1 < len(lines):
+            last += 1
+            words = lines[last].strip(FRAME).split()
+            if not words:
+                break
+            pieces.append((last, words[0]))
+            if len(words) > 1:
+                break
+        if len(pieces) > 1 and any(mark in redact("".join(word for _, word in pieces)) for mark in (MASK, "[email]")):
+            for no, word in pieces:
+                head, _, tail = lines[no].rpartition(word) if no == at else lines[no].partition(word)
+                lines[no] = head + MASK + tail
+    return redact("\n".join(lines)).split("\n")

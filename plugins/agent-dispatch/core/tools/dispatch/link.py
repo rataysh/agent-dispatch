@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import dispatch_core as core  # noqa: E402
 import machines  # noqa: E402
 import orders  # noqa: E402
+import redact  # noqa: E402
 
 LONGEST = 64_000_000  # bytes of one line
 SILENT = 90.0  # the other end is gone without a word
@@ -99,7 +100,7 @@ def take_snap(where: Path, name: str, runs: list[dict], snap: dict) -> None:
     terminals = {h: t for h, t in (snap.get("terminals") or {}).items() if isinstance(t, dict) and h in of("terminal")}
     agents = [a for a in snap.get("agents") or [] if isinstance(a, dict) and isinstance(a.get("paneKey"), str) and a["paneKey"] in of("pane") and number(a.get("updatedAt") or 0)
               and all(a.get(k) is None or isinstance(a[k], str) for k in ("state", "lastAssistantMessage"))]
-    screens = {r: {"status": s.get("status"), "tail": [x for x in s["tail"] if isinstance(x, str)]} for r, s in (snap.get("screens") or {}).items() if isinstance(s, dict) and isinstance(s.get("tail"), list)}
+    screens = {r: {"status": s.get("status"), "tail": redact.screen([x for x in s["tail"] if isinstance(x, str)])} for r, s in (snap.get("screens") or {}).items() if isinstance(s, dict) and isinstance(s.get("tail"), list)}
     core.write_json(where / "snap.json", {"terminals": terminals, "agents": agents, "screens": screens})
 
 

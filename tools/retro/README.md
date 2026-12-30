@@ -43,4 +43,4 @@ Order — lost minutes × weight × (1 + log₂ of the number of chats), no more
 
 Fixes chosen last time are in `<state>/retro/fixes.json`; `scan` prints how many times the sign was met before and after.
 
-Files: `chats.py` (reading), `codex.py` (the same for Codex), `signs.py` (signs in text), `moments.py` (moments), `spend.py` (spending and wins), `fixes.py`, `report.py` (output), `page.py` (the page), `redact.py` (secrets, e-mail, phones, internal addresses, home folder).
+Files: `chats.py` (reading), `codex.py` (the same for Codex), `signs.py` (signs in text), `moments.py` (moments), `spend.py` (spending and wins), `fixes.py`, `report.py` (output), `page.py` (the page), `tools/dispatch/redact.py` (secrets, e-mail, phones, internal addresses, home folder).

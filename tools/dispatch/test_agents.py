@@ -1,6 +1,7 @@
 """Starting any model one way: the command and rights of Codex and Antigravity, a researcher, an end without the agent's own state."""
 import json
 import os
+import re
 import shlex
 import sys
 import unittest
@@ -68,6 +69,7 @@ class TestCommands(Start):
         self.assertIn("--no-daemon", argv)
         roots = json.loads(next(a for a in argv if "writable_roots" in a).split("=", 1)[1])
         self.assertIn(run["status_file"], roots)
+        self.assertIn(str(self.paths.state / "reports" / f"{run['run_id']}.md"), roots)
         self.assertIn("/repo/.git/worktrees/copy", roots)
         self.assertIn("/repo/.git/refs/heads/wt", roots)
         for closed in ("/repo/.git", str(self.paths.state), str(self.paths.runs), str(self.paths.status)):
@@ -111,10 +113,36 @@ class TestCommands(Start):
             brief = Path(run["brief"]).read_text()
             for text in ("not Claude Code", "projects/demo-a/CLAUDE.md`; a file that is not there has no rules", "needs_owner", run["status_file"], "the dispatcher merges"):
                 self.assertIn(text, brief)
+            self.assertIn(f"`{self.paths.state / 'reports' / run['run_id']}.md`", brief, "where its report is")
             self.assertNotIn("cd projects", cmd)  # hooks and the sandbox count from the root of the copy
 
 
+class TestOwnReport(Start):
+    def test_codex_of_any_role_writes_its_report_and_no_other(self):
+        for role, more in (("lead", {}), ("worker", {"scope": "projects/demo-a/x", "done": "a test"}), ("research", {})):
+            run, _, argv = self.launch("codex", role, **more)
+            own = str(self.paths.state / "reports" / f"{run['run_id']}.md")
+            rights = next(a for a in argv if "writable_roots" in a or a.startswith("permissions.reader="))
+            open_ = re.findall(r'"([^"]+)"="write"', rights) if role == "research" else json.loads(rights.split("=", 1)[1])
+            reports = {p for p in open_ if "/reports" in p}
+            self.assertEqual(reports, {own, own[:-3] + "-sources.md"} if role == "research" else {own}, role)
+
+
 class TestResearch(Start):
+    def test_the_list_of_sources_is_open_where_the_loader_writes_it(self):
+        """The brief tells to write it with fetch.py --found, and the sandbox refused: "Operation not permitted"."""
+        sys.path.insert(0, str(td.REPO / "tools/fetch"))
+        import fetch
+        for agent in ("antigravity", "codex"):
+            run, cmd, argv = self.launch(agent, "research")
+            own = str(fetch.sources({"UML_STATE": str(self.paths.state), "UML_RUN": run["run_id"]}))
+            if agent == "codex":
+                self.assertIn(f'"{own}"="write"', next(w for w in argv if w.startswith("permissions.reader=")))
+                continue
+            allow = json.loads(Path(self.value(argv, "--settings")).read_text())["permissions"]["allow"]
+            self.assertTrue({f"write_file({own})", f"read_file({own})"} <= set(allow))
+            self.assertIn(own, next(w for w in argv if w.startswith("UML_READS=")).split("=", 1)[1].split(os.pathsep))
+
     def test_only_its_report(self):
         (self.hub / "work/_template").mkdir(parents=True)
         (self.hub / "work/_template/research.md").write_text((td.REPO / "work/_template/research.md").read_text())
@@ -160,7 +188,7 @@ class TestResearch(Start):
         data = json.loads(Path(self.value(argv, "--settings")).read_text())
         self.assertEqual((data["agentMode"], data["enableTerminalSandbox"], data["toolPermission"]), ("", True, "proceed-in-sandbox"))
         allow, deny = data["permissions"]["allow"], data["permissions"]["deny"]
-        self.assertEqual({a for a in allow if a.startswith("write_file")}, {f"write_file({run['status_file']})", f"write_file({run['report']})"})
+        self.assertEqual({a for a in allow if a.startswith("write_file")}, {f"write_file({p})" for p in (run["status_file"], run["report"], run["report"][:-3] + "-sources.md")})
         self.assertFalse([a for a in allow if a.startswith(("read_url", "command", "unsandboxed"))], "the network would open for commands")
         self.assertFalse([a for a in allow if str(self.paths.state) + ")" in a or "/reports)" in a])
         self.assertIn(f"write_file({self.copy})", deny)

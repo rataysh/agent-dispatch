@@ -57,7 +57,7 @@ def deny(hook: str, reason: str) -> None:
 PROTECTED = ("runs", "settings", "locks", "asks.json", "requests.json", "dispatcher.json", "validation",
              "core", "snapshots", "off", "page", "terms", "sent", "watcher.json", "watch-seen.json", "codex-wake.json",
              "cleanup.json", "kept", "own-work", "asks.lock", "requests.lock", "merge.lock", "watch.lock", "main-copy.lock",
-             "turns", "queue", "heat", "heavy", "machine.json", "machines", "assist", "helper.json", "helper-left.json")  # written only by dispatch
+             "turns", "queue", "heat", "heavy", "machine.json", "machines", "assist", "files", "helper.json", "helper-left.json")  # written only by dispatch
 PER_RUN = ("briefs", "status", "reports", "plans")  # <run>.md of another run is that agent's; other files there (a picture for a report) are anybody's
 MERGES = re.compile(r"merge(?:-.*)?\.lock")  # merge-<repository>.lock
 RUN_NAME = re.compile(r"[\w-]+-\d{4}-\d{6}")

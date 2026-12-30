@@ -2,6 +2,15 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.7
+
+- `dispatch screen <run>`: what is on an agent's screen, only reading, also for an agent on the second Mac. Before, an agent that stood at a question there could be looked at only there.
+- Keys, tokens and e-mails from a screen are hidden, in the dispatcher's events too. The question of a Codex window is now read in the event itself.
+- `dispatch file <run> <path>`: a small finished file, a picture for example, comes from an agent's copy without git, also from the second Mac: up to 8 MB, 40 MB for a run.
+- Codex of any role can write its own report, and its brief says where. Before, the sandbox refused a lead and a worker, and the dispatcher had only the status.
+- A researcher of Gemini or Codex can write its list of sources; before, the sandbox refused. Still closed: everything else.
+- With two Macs update both: the files and the screen of an agent that works need the new version on the second one, the screen of one that waits only on the main one.
+
 ## 0.9.6
 
 - `dispatch machines check` no longer promises that a Mac with FileVault starts by itself after a power failure: it turns on, but waits for the password, and no agent works until a person types it.

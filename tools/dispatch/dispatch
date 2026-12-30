@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""dispatch — the hub's dispatcher: start, queue, machines, scope, status, inbox, answer, close, approve, show-first, reject, send, stop, clean, merge, undo, watch, recover, backlog, tokens, page, note, next, connect, on, off. See README.md."""
+"""dispatch — the hub's dispatcher: start, queue, machines, scope, status, inbox, answer, close, approve, show-first, reject, send, screen, file, stop, clean, merge, undo, watch, recover, backlog, tokens, page, note, next, connect, on, off. See README.md."""
 import argparse
 import datetime as dt
 import os
@@ -21,6 +21,7 @@ import connect  # noqa: E402
 import engine  # noqa: E402
 import joining  # noqa: E402
 import live_page  # noqa: E402
+import look  # noqa: E402
 import page_mode  # noqa: E402
 import page_server  # noqa: E402
 import page_settings  # noqa: E402
@@ -106,6 +107,11 @@ def main(argv=None) -> int:
     s.add_argument("text", nargs="+")
     s = sub.add_parser("attach", help="a person's window into an agent's terminal at our own host; Ctrl-] detaches")
     s.add_argument("run")
+    s = sub.add_parser("screen", help="read what is on an agent's screen now, also on a helper; secrets are hidden, nothing is typed there")
+    s.add_argument("run")
+    s = sub.add_parser("file", help="bring a small finished file (a picture) from an agent's copy, also from a helper, into the state folder; without git")
+    s.add_argument("run")
+    s.add_argument("path", help="full, or from the project's folder")
     s = sub.add_parser("stop", help="close a task: the terminal and, if safe, the copy")
     s.add_argument("run")
     s = sub.add_parser("clean", help="copies and terminals of closed tasks: a list; --apply removes them (the watcher does it too)")
@@ -256,6 +262,10 @@ def main(argv=None) -> int:
         elif a.cmd == "attach":
             argv, env = core.attach_command(sh, paths, a.run)
             os.execve(argv[0], argv, {**os.environ, **env})
+        elif a.cmd == "screen":
+            print("\n".join(look.screen(sh, paths, a.run)))
+        elif a.cmd == "file":
+            print(f"the file is here: {look.file(paths, a.run, a.path)}")
         elif a.cmd == "stop":
             note = core.cmd_stop(sh, paths, a.run)
             print(f"stopped {a.run}" + (f" ({note})" if note else ""))

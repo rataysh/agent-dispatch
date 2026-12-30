@@ -12,6 +12,7 @@ import re
 import shlex
 from pathlib import Path
 
+from agent_files import git_dirs, git_store, own_files, readable, report_of
 from closed_places import closed_folders, named_in
 import own_settings
 import reader_shell
@@ -30,13 +31,15 @@ NOTE = """
 - You have none of the Claude Code skills, subagents and tools named in the rules: do the work yourself.
 - Do not ask a question in a window and do not wait on the screen: write a `needs_owner` line in the status file, then end the turn. The answer comes here as a message.
 - Rewrite the status file before the end of every turn: it shows that you have finished.
-- {access}
+{report}- {access}
 """
+# Codex does not hand over its last message: without this file whoever started it has only the status
+REPORT = "- Your report is the file `{}`: write there what the brief asks to say at the end, before `state: done`. Your last message may be lost.\n"
 ACCESS = {
     "codex": "You are in a sandbox: commands have no network, you write only to your copy and the files named here. Do not bypass a refusal of the sandbox: put it in the report.",
     "antigravity": "Commands run in a sandbox: you write to your copy and the files named here; do not ask to run a command outside the sandbox — a window appears and you hang. Do not bypass a guard's refusal: put it in the report.",
 }
-READER = ("You only read: the guards let you write the report and the status and nothing else. Commands run in a sandbox without network, a request to leave it is refused; "
+READER = ("You only read: the guards let you write the report, the status and, with `fetch.py --found`, the list of sources, and nothing else. Commands run in a sandbox without network, a request to leave it is refused; "
           "pages — only with your web tools. Subagents, MCP servers and questions in a window are refused too. Do not bypass a refusal: put it in the report.")
 IN_FOLDER = "You are in a sandbox: commands have no network, you write only to the folder and the files named here. Do not bypass a refusal of the sandbox: put it in the report."
 NO_MERGE = " Commit to your branch; the dispatcher merges into `main`: when finished — `state: done`, `shipped: none`, do not call `dispatch merge`."
@@ -65,7 +68,7 @@ def brief_note(run: dict) -> str:
     access = READER if agent == "antigravity" and run["role"] == "research" else IN_FOLDER if run.get("plain") else ACCESS[agent]
     return NOTE.format(agent=agent, rules=rules, hub=f"{run['worktree']}/" if inside else "", root="" if inside else " in the root of the copy",
                        cwd=f"`{inside}`" if inside else "the root of the copy",
-                       access=access + ("" if run["role"] == "research" or run.get("plain") else NO_MERGE))
+                       report="" if run["role"] == "research" else REPORT.format(report_of(run)), access=access + ("" if run["role"] == "research" or run.get("plain") else NO_MERGE))
 
 
 REPO_NOTE = """
@@ -164,38 +167,6 @@ def repo_note(run: dict) -> str:
     return REPO_NOTE.format(cwd=cwd, worktree=run["worktree"], name=run["repo"]["name"], copy=copy, where=run["where"], branch=run["branch"])
 
 
-def own_files(run: dict) -> list[str]:
-    """Files outside the copy that the agent writes itself."""
-    out = [run["status_file"]]
-    if run["role"] == "research":
-        return out + [run["report"]]
-    return out + [str(Path(run["status_file"]).parent.parent / "plans" / f"{run['run_id']}.md")]
-
-
-def git_store(run: dict) -> tuple[Path, Path] | None:
-    """(the git folder of this copy, the shared .git) or None for the main copy."""
-    link = Path(run.get("repo_copy") or run["worktree"]) / ".git"
-    if not link.is_file():
-        return None
-    own = Path(os.path.normpath(link.parent / link.read_text().removeprefix("gitdir:").strip()))  # git 2.48+ may write it relative
-    return own, own.parent.parent
-
-
-def git_dirs(run: dict) -> list[str]:
-    """Where `git commit` writes in a separate copy: its index, objects and the wt/ branches. Git hooks and settings are closed."""
-    store = git_store(run)
-    if run["role"] == "research" or run.get("plain") or not store:  # the main copy: we do not open the whole .git
-        return []
-    own, common = store
-    return [str(own), *(str(common / d) for d in ("objects", "refs/heads/wt", "logs/refs/heads/wt"))]
-
-
-def readable(run: dict) -> list[str]:
-    """What a researcher of Antigravity may read: its copy with the git data of the project, its brief, its own files. Not the state folder: other agents' reports are there."""
-    store = git_store(run) if not run.get("disposable") else None
-    return [run["worktree"], run["brief"], *own_files(run), *([str(store[1])] if store else [])]
-
-
 def reader_settings(run: dict) -> dict:
     """The researcher: commands only in the sandbox, which sees what is named here; the copy is closed to writing for commands and tools."""
     copy = run["worktree"]
@@ -231,7 +202,7 @@ def untrusted_copy(run: dict) -> list[str]:
 
 # Codex tells the model which folders are closed, and it obeys: it would not write its own report into one of them
 OPEN_FILES = (" The folders of briefs, reports and statuses are closed to you because of other agents' files; your own brief is open for reading, "
-              "your own report and status named in it for writing: use their full paths.")
+              "your own report, list of sources and status named in it for writing: use their full paths.")
 
 
 def closed_reading(run: dict) -> list[str]:

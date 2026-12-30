@@ -178,7 +178,7 @@ class TestPlain(installed.Installed):
         self.assertFalse(cmd.startswith("cd "), "its hooks are in the root of our copy")
         self.assertTrue((Path(run["worktree"]) / ".agents/hooks.json").is_file())
         reads = dict(w.split("=", 1) for w in shlex.split(cmd) if w.startswith("UML_READS="))["UML_READS"].split(os.pathsep)
-        self.assertEqual(reads, [run["worktree"], run["brief"], run["status_file"], run["report"]])
+        self.assertEqual(reads, [run["worktree"], run["brief"], run["status_file"], run["report"], run["report"][:-3] + "-sources.md"])
         self.status(lead, state="done", nothing_to_ship="in the folder")
         self.live(*(r for r, _ in runs.values()))
         self.start("notes")  # researchers at work do not hold the folder
