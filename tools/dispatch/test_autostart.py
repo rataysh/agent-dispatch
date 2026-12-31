@@ -102,8 +102,15 @@ class TestJob(installed.Installed):
         now = self.paths.state / "assist/now.json"
         p = subprocess.Popen([sys.executable, "-B", str(at / "tools/dispatch/assist.py"), "serve", str(self.paths.state)], cwd="/", env={**os.environ, autostart.KEPT: "1"},
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(p.wait)
-        self.addCleanup(p.kill)
+
+        def end() -> None:
+            """What it has started (a sweep, a look at the plugins) still writes into the state: the folder is removed only after them."""
+            p.kill()
+            p.wait()
+            late = time.monotonic() + 20
+            while subprocess.run(["pgrep", "-f", str(self.paths.state)], capture_output=True).returncode == 0 and time.monotonic() < late:
+                time.sleep(0.1)
+        self.addCleanup(end)
 
         def until(what) -> bool:
             end = time.monotonic() + 30
