@@ -30,6 +30,7 @@ import helper_word  # noqa: E402
 import machines  # noqa: E402
 import renew  # noqa: E402
 import ssh_line  # noqa: E402
+import workshop  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 SWEEP_AGAIN = 300.0
@@ -60,7 +61,7 @@ def ensure(paths) -> None:
     with contextlib.suppress(OSError):
         if machines.helper(paths.state) and not core.is_off(paths) and not autostart.ensure(paths) and not running(paths.state):
             env = {k: v for k, v in os.environ.items() if k == "UML_LINK" or not k.startswith(("UML_", "CLAUDE_CODE_"))}
-            subprocess.Popen([sys.executable, "-B", str(Path(paths.hub) / "tools/dispatch/assist.py"), "serve", str(paths.state)], cwd="/", env=env, start_new_session=True,
+            subprocess.Popen([sys.executable, "-B", str(workshop.main_copy(paths.hub) / "tools/dispatch/assist.py"), "serve", str(paths.state)], cwd="/", env=env, start_new_session=True,
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -213,7 +214,7 @@ def upkeep(paths, sweeper: list) -> None:
 def serve(paths, sleep=time.sleep) -> int:
     folder(paths.state).mkdir(mode=0o700, parents=True, exist_ok=True)
     kept, made, keeper = bool(os.environ.pop(autostart.KEPT, "")), code(), renew.Keeper(paths)  # kept — launchd's own process
-    access = folder_access.Access(paths, kept)
+    access, main_code = folder_access.Access(paths, kept), workshop.main_copy(paths.hub) / "tools/dispatch"  # asked now: from a copy that is gone it cannot be found
     autostart.ensure(paths, kept)
 
     def wanted() -> bool:
@@ -226,9 +227,12 @@ def serve(paths, sleep=time.sleep) -> int:
             break
         if not kept:
             return 0  # another one is at work; launchd's waits for its turn
-    if wanted() and not keeper.gone() and (HERE / "assist.py").is_file():  # updated, or joined anew: go on with that; the orders under way are processes of their own
+    tool = next((at / "assist.py" for at in (HERE, main_code) if (at / "assist.py").is_file()), None)
+    if wanted() and not keeper.gone() and tool:  # updated, joined anew, or its copy is removed: go on with what is there; the orders under way are processes of their own
         renew.settle(paths, made, code, keeper.version, sleep)
-        os.execve(sys.executable, [sys.executable, "-B", str(HERE / "assist.py"), "serve", str(paths.state)], {**os.environ, **({autostart.KEPT: "1"} if kept else {})})
+        os.execve(sys.executable, [sys.executable, "-B", str(tool), "serve", str(paths.state)], {**os.environ, **({autostart.KEPT: "1"} if kept else {})})
+    if paths.state.is_dir():  # nothing starts it again from here on: why is to be found later
+        core.write_json(folder(paths.state) / "left.json", {"at": core.now_iso(), "why": parting(paths, keeper) or ("its code is gone" if not tool else "the state folder has no runs")})
     autostart.remove(paths, mine=kept)
     return 0
 
@@ -287,9 +291,8 @@ def main(argv: list[str]) -> int:
         return errands.do(paths, Path(argv[2]))
     else:
         import cleanup
-        sh = core.Shell()
         with contextlib.suppress(core.DispatchError):
-            cleanup.sweep_if_due(sh, paths, core.snapshot(sh))
+            cleanup.sweep_if_due(sh := core.Shell(), paths, core.snapshot(sh))
     return 0
 
 

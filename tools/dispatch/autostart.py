@@ -68,6 +68,7 @@ def fits(python: str) -> bool:
 
 
 def job(paths) -> dict:
+    """The code is always of the main copy: a command may come from an agent's copy, and that is removed with the agent."""
     python = shutil.which("python3") or sys.executable
     if os.path.realpath(python) != os.path.realpath(sys.executable):  # another one may be too old
         python = sys.executable
@@ -80,7 +81,7 @@ def job(paths) -> dict:
         before = had["ProgramArguments"][4]  # and a python of its own: another one is no reason to cut the connection
         if before != python and (fits(before) or os.access(before, os.X_OK) and not fits(python)):
             python = before
-    return {"Label": label(paths.state), "ProgramArguments": ["/bin/sh", "-c", SCRIPT, workshop.BASE, python, str(paths.hub), str(paths.state), str(file(paths.state)), label(paths.state)],
+    return {"Label": label(paths.state), "ProgramArguments": ["/bin/sh", "-c", SCRIPT, workshop.BASE, python, str(workshop.main_copy(paths.hub)), str(paths.state), str(file(paths.state)), label(paths.state)],
             "RunAtLoad": True, "KeepAlive": {"SuccessfulExit": False}, "ThrottleInterval": 10, "WorkingDirectory": "/", "EnvironmentVariables": {**env, KEPT: "1"},
             "ProcessType": "Interactive",  # otherwise macOS slows down everything it starts, the agents too
             "AbandonProcessGroup": True}  # orders under way outlive it

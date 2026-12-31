@@ -1,4 +1,5 @@
 """A silent helper: the likely reason and one step, not a guess of three."""
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE / "testdata")]
 import dispatch_core as core  # noqa: E402
 import machines  # noqa: E402
+import phone  # noqa: E402
 import silence  # noqa: E402
 import test_machines as tm  # noqa: E402
 
@@ -31,6 +33,17 @@ class TestWhy(tm.Far):
 
     def test_on_and_it_does_not_start_by_itself_there(self):
         self.assertIn("`dispatch machines` there starts it", self.event(True))
+
+    def test_a_firewall_that_drops_the_ping_is_not_sleep(self):
+        """31.12: the person worked at the helper, `ping` got no answer, Tailscale reached it: "most likely asleep" was said."""
+        def run(argv, **kw):
+            ours = "10.0.0.8" in argv
+            return subprocess.CompletedProcess(argv, 0 if ours and argv[0] == "/x/tailscale" and argv[1] == "ping" and "--until-direct=false" in argv else 1, "", "")
+        with mock.patch.object(silence.subprocess, "run", run), mock.patch.object(phone, "program", lambda: "/x/tailscale"):
+            self.assertIs(silence.answers("10.0.0.8"), True)
+            self.assertIs(silence.answers("10.0.0.9"), False)
+        with mock.patch.object(silence.subprocess, "run", run), mock.patch.object(phone, "program", mock.Mock(side_effect=phone.Unknown("not installed"))):
+            self.assertIs(silence.answers("10.0.0.8"), False)
 
     def test_a_goodbye_is_not_guessed_about_and_takes_no_orders(self):
         self.assertEqual(self.hear(bye="off")["orders"], [])

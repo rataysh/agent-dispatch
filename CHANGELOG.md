@@ -2,6 +2,12 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.9
+
+- **The second Mac could leave for good when a task on it was closed.** If an agent there had run `dispatch machines`, the helper's process and its login item were tied to that agent's own copy of the tool; closing the task removed the copy, and the helper switched itself off without a word. Now it always runs from the permanent copy, and if its code is removed under it, it goes on from there. Is yours silent now? Once there, in the Terminal: `dispatch machines`.
+- A second Mac that is on, but does not answer an ordinary ping (a firewall, Tailscale's access rules), is no longer called asleep: Tailscale itself is asked too.
+- When the helper does leave, the reason and the time are written on that Mac, in `assist/left.json` of the state folder.
+
 ## 0.9.8
 
 - **The second Mac used the wrong key.** If its ssh config or agent held another key of yours for the main Mac, that one could be used instead of the link's key: an ordinary shell answered and the connection stood still ("usage: link source_file target_file"). Now only the link's key is ever used, and an answer that is not the dispatcher's is said in plain words.

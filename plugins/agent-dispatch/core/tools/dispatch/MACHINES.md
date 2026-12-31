@@ -27,7 +27,7 @@ Sign-ins, keys, access rules and the settings of macOS are the person's steps: y
 
 | What | What happens |
 | --- | --- |
-| The helper is silent | its agents wait or go on there; after 3 minutes the dispatcher is told once, with the likely reason (asleep or offline · on, but nobody has signed in or its process is stopped · switched off there) and one step; `status` says how old the news is. The line comes back by itself |
+| The helper is silent | its agents wait or go on there; after 3 minutes the dispatcher is told once, with the likely reason (asleep or offline · on, but nobody has signed in or its process is stopped · switched off there) and one step; `status` says how old the news is. The line comes back by itself. A helper that has left on its own (`dispatch off`, `leave`, the plugin removed) wrote why into `<state>/assist/left.json` there |
 | "the main computer answered, but it was not the dispatcher" | an ordinary shell answered: the line of the key in `~/.ssh/authorized_keys` on the main Mac is not the one `dispatch machines add` prints |
 | An update breaks off in the middle | it is finished before the process starts again |
 | An order while it is away | refused at once, "nothing was done"; a start that chose the helper by itself waits in the queue |

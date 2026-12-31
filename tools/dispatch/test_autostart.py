@@ -2,8 +2,10 @@
 import json
 import os
 import plistlib
+import shutil
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -80,6 +82,47 @@ class TestJob(installed.Installed):
         self.file.write_bytes(plistlib.dumps(job))
         assist.ensure(self.paths)
         self.assertNotIn(str(self.root / "old/python3"), plistlib.loads(self.file.read_bytes())["ProgramArguments"])
+
+    def copy(self) -> Path:
+        """An agent's copy of the workshop: `stop` removes it."""
+        at = self.root / "copy"
+        engine.git(self.engine, "worktree", "add", "-q", "--detach", str(at))
+        return at
+
+    def test_an_agent_that_looks_from_its_copy_does_not_tie_the_job_to_it(self):
+        """31.12: an agent ran `dispatch machines`, the job led into its copy from then on; `stop` removed the copy and the helper was gone for nine hours."""
+        assist.ensure(core.Paths(state=self.paths.state, hub=self.copy()))
+        self.assertEqual(os.path.realpath(plistlib.loads(self.file.read_bytes())["ProgramArguments"][5]), os.path.realpath(self.engine))
+        assist.ensure(self.paths)
+        self.assertEqual(self.asked("bootout"), 0, "the same job from both: the connection is not cut")
+
+    def test_its_code_is_removed_under_it_and_it_goes_on_from_the_main_copy(self):
+        at = self.copy()
+        autostart.ensure(self.paths, mine=True)
+        now = self.paths.state / "assist/now.json"
+        p = subprocess.Popen([sys.executable, "-B", str(at / "tools/dispatch/assist.py"), "serve", str(self.paths.state)], cwd="/", env={**os.environ, autostart.KEPT: "1"},
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(p.wait)
+        self.addCleanup(p.kill)
+
+        def until(what) -> bool:
+            end = time.monotonic() + 30
+            while not (done := what()) and p.poll() is None and time.monotonic() < end:
+                time.sleep(0.1)
+            return bool(done)
+        self.assertTrue(until(lambda: (core.read_json(now, None) or {}).get("heard")))
+        shutil.rmtree(at)
+        self.assertTrue(until(lambda: str(at) not in subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(p.pid)], capture_output=True, text=True).stdout), "still the removed code")
+        self.assertIsNone(p.poll(), "it has left")
+        gone = time.time()
+        self.assertTrue(until(lambda: (core.read_json(now, None) or {}).get("heard", 0) > gone), "it does not call any more")
+        self.assertTrue(self.file.is_file())
+
+    def test_why_it_left_is_written_down(self):
+        assist.ensure(self.paths)
+        (self.paths.state / "off").touch()
+        self.assertEqual(self.script().returncode, 0)
+        self.assertEqual(core.read_json(self.paths.state / "assist/left.json", {}).get("why"), "off")
 
     def test_it_does_not_cut_itself_off(self):
         autostart.ensure(self.paths, mine=True)
