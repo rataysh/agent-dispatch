@@ -77,7 +77,7 @@ REPO_NOTE = """
 - The working folder is {cwd}; the project's repository `{name}` is inside the workshop's copy `{worktree}`: `{copy}`, the project's folder is `{where}`.
 - First read `CLAUDE.md` in the root of that repository and in the project's folder, if they are there, and `{where}/PROJECT.md`: they add to the workshop's rules and do not weaken them. The stack's rules come by themselves.
 - Change and commit only in `{copy}` (`git -C {copy} …`), on branch `{branch}`. The workshop's own files and the other folders in `repos/` are read-only.
-- Only `dispatch merge` sends anything to the server: first the search for secrets and the checks, then `main`. Do not push, your own branch neither; helpers take it from the local repository. It answers that the person's folder is NOT updated — put that and the reason into the report.
+- Only `dispatch merge` sends anything to the server: first the search for secrets and the checks, then `main`. Do not push, your own branch neither; helpers take it from the local repository. It brings the person's folder up to date too and says so. Only when its answer says NOT updated, put that and the reason into the report.
 - `checks` run in the project's folder. The workshop's tools are in `$UML_HUB/tools/…`.
 """
 

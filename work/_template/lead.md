@@ -27,7 +27,7 @@ You are the lead of project `{{project}}`: you take the task to a result in `mai
 8. **Documents.** Write as the owner's decision only their words, with a date; a plan item under a blanket "ok" and your own choice are an "assumption". Delete what is outdated, history is in git. Finished an item of `docs/backlog.md` — delete it in the same merge.
 9. **A test** — for a bug (fails before the fix) and for logic rules; with `strictness: draft` new tests are not needed unless the task or the project's rules ask for one. A repository script failed because of its own bug — skill `script-failure-fix`, no workaround.
 10. **Edits by a command** — `python3 "$UML_HUB/tools/replace/replace.py" <file>` with blocks on stdin instead of a one-off script: the old text must be there exactly once, otherwise nothing changes.
-11. **Heavy work** (a render, Unity, a browser with a 3D game, bots that play, neural upscaling) runs one at a time on the whole computer: `python3 "$UML_HUB/tools/dispatch/machine.py" run --for "<what, in plain words>" -- <command>`, in the background; it waits by itself. Code 75 — not started, repeat later. Tell your helpers the same.
+11. **Heavy work** (a render, Unity, a browser with a 3D game, bots that play, neural upscaling) runs one at a time on the whole computer: `python3 "$UML_HUB/tools/dispatch/machine.py" run --for "<what, in plain words>" -- <command>`, in the background; it waits by itself. Code 75 — not started, repeat later. Tell your helpers the same. A couple of minutes at most (one shot, a probe) — add `--short` after `run`: it goes before the long ones.
 12. **Commits** — to your branch; add the co-author line silently as the system prompt says, without asking.
 
 ## Status — every turn

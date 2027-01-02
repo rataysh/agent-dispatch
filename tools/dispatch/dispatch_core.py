@@ -33,6 +33,7 @@ import gates  # noqa: E402
 import git_names  # noqa: E402
 import launch  # noqa: E402
 import main_copy  # noqa: E402
+import named_files  # noqa: E402
 import onto_main  # noqa: E402
 import own_settings  # noqa: E402
 import places  # noqa: E402
@@ -415,6 +416,7 @@ def fill_marks(tpl: str, marks: dict, where: str = "template") -> str:
 
 
 def build_brief(paths: Paths, run: dict, task: str) -> str:
+    import leftovers
     tpl_file = paths.hub / "work" / "_template" / f"{run['role']}.md"
     tpl = tpl_file.read_text() if tpl_file.is_file() else FALLBACK_BRIEF[run["role"]]
     has_task = any(m.group(1).lower() == "task" for m in MARK.finditer(tpl))
@@ -433,7 +435,7 @@ def build_brief(paths: Paths, run: dict, task: str) -> str:
         "`updated`, `state: active|idle|blocked|done`, `needs_owner: none|<decision · options · recommendation>`, "
         f"{'`shipped: none`, `nothing_to_ship: report`' if reads else '`shipped: none|<commit in main>`'}, `running: <n> (<names>)`, `next`; when you wait for something — `waits_for: <what> until <HH:MM>`.\n"
         f"- Brief (UML_BRIEF): `{run['brief']}`\n"
-        f"{problems}"
+        f"{problems}{leftovers.for_brief(paths.state, run)}{named_files.for_brief(paths.state, task, run['role'])}"
         + (f"- Project: `{where}`, run `{run['run_id']}`.\n" if reads else
            f"- Project: `{where}`, branch `{run['branch']}`, run `{run['run_id']}`.\n"
            + (f"- You may write in: {run['scope']}.\n" if run.get("scope_outside") and run.get("scope") else "") +
@@ -816,12 +818,13 @@ def stale_wishes(paths: Paths) -> list[str]:
 
 
 def cmd_status(sh: Shell, paths: Paths, show_all: bool = False) -> list[str]:
+    import leftovers
     import machine
     import page_artifact
     import page_words
     import starts
     import machines
-    return run_lines(sh, paths, show_all) + starts.lines(paths) + stale_wishes(paths) + page_words.to_mend(paths) + page_artifact.status(sh, paths) + machine.lines(paths.state, time.time()) + machines.lines(paths)
+    return run_lines(sh, paths, show_all) + starts.lines(paths) + stale_wishes(paths) + page_words.to_mend(paths) + page_artifact.status(sh, paths) + machine.lines(paths.state, time.time()) + machines.lines(paths) + leftovers.lines(paths)
 
 
 def run_lines(sh: Shell, paths: Paths, show_all: bool) -> list[str]:
@@ -1324,7 +1327,10 @@ def cmd_merge(sh: Shell, paths: Paths, run_id: str, no_checks: bool = False, loc
         if guest:  # a guest does not touch the owner's copy or the main branch
             link = re.search(r"https?://\S+", err)
             return f"branch {to}, commit {sha[:10]}; not merged into {home.main}: a person opens the pull request" + (f": {link[0]}" if link else "")
-        note = update_local_main(sh, home.clone if home else paths.hub, home.main if home else "main")
+        mine, name = home.clone if home else paths.hub, home.main if home else "main"
+        note = update_local_main(sh, mine, name)
+        if not note and (where := main_checkout(sh, mine, name)):  # said aloud: reports told the person their folder was old when it was not
+            note = f"The person's folder {where} is updated too"
     return sha[:10] + (f"\n{note}" if note else "")
 
 

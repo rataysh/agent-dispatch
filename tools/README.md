@@ -11,6 +11,7 @@ Common scripts of the agents. Tools of one project live in `projects/<project>/t
 | [worktree-gc](worktree-gc/README.md) | cleanup of copies with nothing to lose |
 | [stack](stack/README.md) | connects a project to the rules of its technology |
 | [repo-hygiene](repo-hygiene/README.md) | repository cleanliness: broken links, long files, tools without tests |
+| [all-tests](all-tests/README.md) | every test of the repository with one honest answer: red when one file is red, when none was found, when a file ran nothing |
 | [replace](replace/README.md) | an exact replacement in a file: the old text must be there exactly once, otherwise nothing changes |
 | [fetch](fetch/README.md) | public pages for a researcher: robots.txt first, an honest signature, a pause, the list of sources |
 | [retro](retro/README.md) | review of chats over a period: where agents lost time and made mistakes |

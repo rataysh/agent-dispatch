@@ -190,6 +190,10 @@ function working(it) {
   const since = it.since ? `${labels.since} ${today ? new Date(it.since * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" }) : time(it.since * 1000, true)}` : "";
   return el("div", "", el("h3", "", ...linked(it.title)), it.about && el("p", "", ...linked(it.about)), ...it.matters.map(m => el("p", "from", ...linked((/^\d+$/.test(m.id) ? m.id + " · " : "") + m.title))), el("div", "from", it.project + " · ", how, since && " · " + since));
 }
+function overdue(it) {
+  const day = new Date(it.due + "T12:00").toLocaleDateString(labels.lang, { day: "numeric", month: "long" });
+  return el("div", "", el("h3", "", ...linked(it.title)), el("div", "from", `${it.project} · `, el("span", "stopped", `${labels.overdue_since} ${day}`)));
+}
 function computer(it) {
   const hour = at => new Date(at * 1000).toLocaleTimeString(labels.lang, { hour: "2-digit", minute: "2-digit" });
   const parts = [`${labels.mac}: ${labels["load_" + it.load]}`, it.heat && labels["heat_" + it.heat], ...it.running.map(w => `${labels.mac_runs}: ${w.title}`),
@@ -211,7 +215,7 @@ function draw(data) {
   document.documentElement.lang = labels.lang;
   document.title = (data.waiting.length ? `(${data.waiting.length}) ` : "") + labels.title;
   $("title").textContent = labels.title;
-  $("main").replaceChildren(computer(data.machine), section("waiting", data.waiting, waiting), ...data.closed.map(closed), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", ...linked(text))), "ol"));
+  $("main").replaceChildren(computer(data.machine), section("waiting", data.waiting, waiting), ...data.closed.map(closed), ...(data.overdue.length ? [section("overdue", data.overdue, overdue, "div")] : []), section("working", data.working, working, "div"), section("next", data.next, text => el("li", "", el("span", "", ...linked(text))), "ol"));
 }
 function state(lost) {
   document.body.classList.toggle("old", lost);

@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import shutil
 import time
 
@@ -19,6 +20,13 @@ import renew
 LOOK = 15.0  # seconds: how often this computer looks at itself, its load, heat and projects
 STIRRED = 300.0
 
+
+def note(path, **kv) -> None:
+    """The state of the connection for `dispatch status` here. Written when it says something new; the time alone — before it looks like a lost connection."""
+    was = core.read_json(path, None) or {}
+    new = {**was, **kv, "pid": os.getpid()}
+    if {**new, "heard": 0} != {**was, "heard": 0} or abs((new.get("heard") or 0) - (was.get("heard") or 0)) >= machines.QUIET / 2:
+        core.write_json(path, new)
 
 
 class Word:

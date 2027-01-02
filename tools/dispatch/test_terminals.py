@@ -181,6 +181,14 @@ class WholeWay(Base):
         self.sh.term_bin = None
         self.sh.terms = self.paths.state / "terms"
 
+    def tearDown(self):
+        """Before the folder with their records goes: later nobody finds them, and every run of the tests left a process alive."""
+        for t in self.sh.term("terminal", "list")["terminals"]:
+            self.sh.term("terminal", "close", "--terminal", t["handle"])
+        left = subprocess.run(["pgrep", "-f", f"{os.environ['AGENT_TERM_BIN']} __hold"], capture_output=True, text=True).stdout.split()
+        super().tearDown()
+        self.assertEqual(left, [])
+
     def event(self, seen, want):
         end = time.monotonic() + 10
         while time.monotonic() < end:

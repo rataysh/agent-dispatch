@@ -32,6 +32,7 @@ import tokens  # noqa: E402
 import undo  # noqa: E402
 import machines  # noqa: E402
 import matters  # noqa: E402
+import named_files  # noqa: E402
 import orders  # noqa: E402
 import reach  # noqa: E402
 import replies  # noqa: E402
@@ -200,7 +201,7 @@ def main(argv=None) -> int:
                 want = {"project": a.project, "role": a.role, "base": a.base, "agent": a.agent, "heavy": a.heavy, "by_agent": bool(os.environ.get("UML_ROLE"))}
                 helpers = a.on or machines.names(paths.state)
                 there = machines.choose(paths, want, a.on, bool(helpers) and sh.may_start(paths.state).go and not (a.heavy and not machines.heavy_here(paths.state))) if helpers else None
-                r = orders.start(paths, there, {**{k: getattr(a, k) for k in ("project", "title", "role", "scope", "done", "outside")}, **more, "task": Path(a.task_file).read_text()}, named=bool(a.on)) if there else core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
+                r = orders.start(paths, there, {**{k: getattr(a, k) for k in ("project", "title", "role", "scope", "done", "outside")}, **more, "task": named_files.attached(paths.state, Path(a.task_file).read_text())}, named=bool(a.on)) if there else core.cmd_start(sh, paths, a.project, a.title, a.task_file, a.role, a.base, a.scope, a.done,
                                    a.outside, **more)
             except core.NotNow as e:
                 if a.queued:
@@ -213,7 +214,7 @@ def main(argv=None) -> int:
             print(f"started {r['run_id']} · {core.run_program(r)} · {r['project']} · branch {r['branch']} · terminal {r['terminal']}" + (f" · on {r['machine']}" if r.get("machine") else ""))
             if r.get("scope_outside") and not a.outside:
                 print(f"it may write in: {r.get('scope') or ', '.join(r['scope_paths'])}")
-            for line in matters.take(paths, r["run_id"], found):
+            for line in [*named_files.warnings(paths.state, Path(a.task_file).read_text(), a.role), *matters.take(paths, r["run_id"], found)]:
                 print(line)
             if a.request is not None:
                 print(wishes.close(paths, a.request, "started", r["run_id"]))

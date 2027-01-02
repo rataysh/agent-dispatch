@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import heat  # noqa: E402
 import heavy  # noqa: E402
 import machine_rules  # noqa: E402
+import waking  # noqa: E402
 
 LATER = 75  # the exit code "not now, try again later"
 KINDS = ("agent", "heavy", "render")
@@ -60,7 +61,7 @@ def number(name: str, real) -> float:
 
 def load() -> float:
     try:
-        return os.getloadavg()[0] / (os.cpu_count() or 1)
+        return waking.load(os.getloadavg()[0] / (os.cpu_count() or 1), 1.0)
     except OSError:
         return 0.0
 
@@ -142,6 +143,8 @@ def main(argv=None) -> int:
         one = sub.add_parser(name, help=about)
         if name != "release":
             one.add_argument("--for", dest="what", default="heavy work", help="what it is, in plain words: the person reads it")
+        if name in ("run", "take"):
+            one.add_argument("--short", action="store_true", help="a couple of minutes at most: goes before the long ones that wait, one between two of them")
         if name in ("take", "release"):
             one.add_argument("--pid", type=int, default=os.getppid(), help="who holds the place; the caller by default")
         if name == "pause":
@@ -172,7 +175,7 @@ def main(argv=None) -> int:
     what, run = " ".join(args.what.split())[:120] or "heavy work", os.environ.get("UML_RUN", "")
     if args.cmd == "pause":
         return heavy.pause(state, what, run, args.check, say=say)
-    code = heavy.take(state, what, run, os.getpid() if args.cmd == "run" else args.pid, say=say)
+    code = heavy.take(state, what, run, os.getpid() if args.cmd == "run" else args.pid, say=say, short=args.short)
     if code or args.cmd == "take":
         return code
     try:

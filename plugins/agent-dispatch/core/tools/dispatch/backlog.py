@@ -6,6 +6,7 @@ beginning or the first sentence. Nested items and explanations do not go into th
 """
 from __future__ import annotations
 
+import datetime as dt
 import re
 import sys
 from pathlib import Path
@@ -88,9 +89,10 @@ def projects(sh, hub: Path) -> list[str]:
     return sorted(names)
 
 
-def read(sh, hub: Path, project: str, home: repos.Home | None = None) -> str | None:
+def read(sh, hub: Path, project: str, home: repos.Home | None = None, fresh: bool = True) -> str | None:
     if home and not home.guest:  # a guest's backlog is in the workshop, like those of its own projects
-        sh.git(home.clone, "fetch", "--quiet", "origin", home.main, timeout=20)  # no network — what is already known
+        if fresh:
+            sh.git(home.clone, "fetch", "--quiet", "origin", home.main, timeout=20)  # no network — what is already known
         return repos.show(home, home.at(FILE))
     rel = FILE if project == "hub" else f"projects/{project}/{FILE}"
     if (hub / rel).is_file():
@@ -113,7 +115,8 @@ def debts(hub: Path, homes: dict[str, repos.Home], known: list[str]) -> dict[str
     return problems.open_ones(sources, set(known))
 
 
-def lines(project: str, text: str | None, debts: list[str] = ()) -> list[str]:
+def lines(project: str, text: str | None, debts: list[str] = (), today: dt.date | None = None) -> list[str]:
+    import due
     owed = [f"Problems without a protection: {len(debts)}", *debts] if debts else []
     if text is None:
         return [f"## {project} · no backlog", *owed]
@@ -124,6 +127,9 @@ def lines(project: str, text: str | None, debts: list[str] = ()) -> list[str]:
     for section, items in data["sections"]:
         out.append(f"{section or 'No section'}: " + (str(len(items)) if items else "empty"))
         out += [f"  - {i}" for i in items]
+    late = due.passed(text, today or dt.date.today())
+    if late:
+        out += [f"The date has passed: {len(late)}", *(f"  - {at} · {name}" for name, at in late)]
     return out + owed
 
 

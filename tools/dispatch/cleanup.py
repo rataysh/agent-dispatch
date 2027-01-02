@@ -12,12 +12,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "worktree-gc"))
 import dispatch_core as core  # noqa: E402
+import leftovers as left_folders  # noqa: E402
 import plain  # noqa: E402
 import rules  # noqa: E402
 import worktree_gc  # noqa: E402
 
 QUIET_SEC = 3600    # for so long after the task ends the terminal still waits for the dispatcher's words
 SWEEP_SEC = 1800    # how often the watcher cleans up
+SOON_SEC = 300      # and when a merge was in the way
 BUDGET_SEC = 20.0   # do not hold the watcher longer: the rest is for next time
 CLOSE_WAIT = 20.0   # how long to wait for the program of a closed terminal to exit
 
@@ -141,6 +143,7 @@ def after_stop(sh, paths, run: dict, sleep=time.sleep) -> str:
     except (core.DispatchError, OSError, RuntimeError) as e:
         why = core.clip(str(e), 160)
     note_left(paths, {run["run_id"]: why})
+    left_folders.drop_work(paths)
     return f"the copy stays: {why}" if why else "the copy is removed"
 
 
@@ -148,7 +151,7 @@ def note_left(paths, done: dict, at: float | None = None) -> None:
     """Write down what stays and why: recover shows it."""
     old = core.read_json(report_file(paths), None) or {}
     left = {k: v for k, v in {**leftovers(paths), **done}.items() if v}
-    core.write_json(report_file(paths), {"at": old.get("at", 0) if at is None else at, "left": left})
+    core.write_json(report_file(paths), {**old, "at": old.get("at", 0) if at is None else at, "left": left})
 
 
 def closed_runs(paths, snap: dict, now: float, quiet: float = QUIET_SEC) -> list[dict]:
@@ -176,7 +179,7 @@ def sweep(sh, paths, snap: dict | None, only: list[str] | None = None, now: floa
     runs, done = closed_runs(paths, snap, now, 0 if only else QUIET_SEC), {}
     if only:
         runs = [r for r in runs if r["run_id"] in only]
-    known, began = leftovers(paths), time.monotonic()
+    known, began, at = leftovers(paths), time.monotonic(), now
     runs.sort(key=lambda r: r["run_id"] in known)  # already known refusals go to the end of the queue
     if runs:
         with core.file_lock(paths.state / "merge.lock", wait=0):  # a merge changes the copy: wait for the next time
@@ -186,9 +189,13 @@ def sweep(sh, paths, snap: dict | None, only: list[str] | None = None, now: floa
                     break
                 try:
                     done[run["run_id"]] = clean_copy(sh, paths, run, True, fresh, sleep)
+                except core.Busy as e:  # held for seconds: not a reason to wait for the next turn
+                    done[run["run_id"]], at = core.clip(str(e), 160), now - SWEEP_SEC + SOON_SEC
                 except (core.DispatchError, OSError, RuntimeError) as e:
                     done[run["run_id"]] = f"cleanup failed: {core.clip(str(e), 160)}"
-    note_left(paths, done, now)
+    note_left(paths, done, at)
+    left_folders.drop_work(paths)
+    left_folders.note_big(paths, now)
     return {**{rid: "the task is not closed, the agent works or the copy is gone" for rid in only or () if rid not in done}, **done}
 
 

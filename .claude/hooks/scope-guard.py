@@ -53,6 +53,8 @@ def decide(data: dict) -> str | None:
         rel = str(path)
         state = hooklib.state_dir(env)
         free = [tempfile.gettempdir(), "/tmp"] if research else [state / "plans", state / "validation", *([state / "problems"] if env.get("UML_BRANCH") or env.get("UML_PLAIN") else []), tempfile.gettempdir(), "/tmp"]
+        if env.get("UML_RUN") and not research:
+            free.append(state / "work" / env["UML_RUN"])  # goes with the copy (tools/dispatch/leftovers.py)
         if env.get("UML_STATUS"):
             free.append(env["UML_STATUS"])
         free += [env["UML_REPORT"]] if env.get("UML_REPORT") else []

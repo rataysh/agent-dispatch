@@ -36,7 +36,7 @@ class TestMerge(foreign.World):
         self.assertEqual((self.log("toys")[0], self.log("hub")), ("storm", hub_before))
         self.assertTrue((self.toys / "game/storm.js").is_file(), "the repository's main copy is fast-forwarded")
         saved = core.load_run(self.paths, run["run_id"])
-        self.assertEqual((saved["state"], saved["merged"][:10]), ("merged", sha))
+        self.assertEqual((saved["state"], saved["merged"][:10]), ("merged", sha.split("\n")[0]))
         self.status(run, state="done", shipped=sha)
         with mock.patch.dict("os.environ", {"UML_STATE": str(self.paths.state)}), mock.patch.object(cleanup.rules, "open_paths", lambda: ["/else"]):
             self.assertIn("remove ", cleanup.preview(self.paths, {"terminals": {}, "agents": []})[0])

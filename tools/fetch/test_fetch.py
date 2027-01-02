@@ -72,6 +72,27 @@ class Case(unittest.TestCase):
         return code, out.getvalue()
 
 
+class Saved(Case):
+    def test_a_page_of_json_is_saved_as_the_site_gave_it(self):
+        """Its service record had the same name and replaced it, and the answer was still "ok"."""
+        body = '{"videos": [1, 2, 3]}'
+        self.site.pages["/api"] = (200, body, {"Content-Type": "application/json"})
+        for page in (self.load("/api"), self.load("/api")):
+            self.assertEqual((page["result"], Path(page["file"]).read_text()), ("ok", body))
+        self.assertTrue(page["cached"])
+        self.assertIn(body, self.run_main("--text", self.site.at + "/api")[1])
+
+    def test_the_old_go_with_their_records(self):
+        self.site.pages["/api"] = (200, "{}", {"Content-Type": "application/json"})
+        self.load("/api")
+        files = list((self.state / "pages").iterdir())
+        self.assertGreaterEqual(len(files), 4)  # the page, its record, the rules, the turn of the site
+        for path in files:
+            os.utime(path, (1, 1))
+        self.new()
+        self.assertEqual(list((self.state / "pages").iterdir()), [])
+
+
 class RobotsFirst(Case):
     def test_a_closed_path_is_not_requested(self):
         for path in ("/search?q=x", "/search", "/%73earch", "/a/../search", "/docs/price.pdf", "/not-for-claude"):

@@ -17,7 +17,7 @@ You are a worker: one job, up to a proven result. You answer to whoever started 
 - A code file ≤ 300 lines; longer — split by meaning.
 - A separate agent (`$UML_ROLE` = `worker`) rewrites `$UML_STATUS` entirely at the end of each turn; `next` is the point to continue from after context compaction. A subagent does not touch the lead's status.
 - Commits — to your branch; add the co-author line silently as the system prompt says. Don't merge into `main`, don't push, unless the brief says otherwise.
-- Heavy work (a render, Unity, a browser with a 3D game, bots, upscaling) — only `python3 "$UML_HUB/tools/dispatch/machine.py" run --for "<what>" -- <command>`: one at a time on the whole computer, it waits by itself; code 75 — repeat later.
+- Heavy work (a render, Unity, a browser with a 3D game, bots, upscaling) — only `python3 "$UML_HUB/tools/dispatch/machine.py" run --for "<what>" -- <command>`: one at a time on the whole computer, it waits by itself; code 75 — repeat later. A couple of minutes at most (one shot, a probe) — add `--short` after `run`: it goes before the long ones.
 - Long command output — `| tail -40`.
 - A problem (≥ 10 minutes, rework, a false assumption) — a file `work/problems/<YYYY-MM-DD>-worker-<short>.md`: what, how much was lost, the cause, and a line `**Protection:** <which hook or code would prevent it>` and `protection_state: done <test or file> | open | impossible <why>` (`open` goes into the backlog; without the line merge refuses).
 

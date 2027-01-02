@@ -78,7 +78,7 @@ Several tasks of one project go to one lead (`dispatch send`), not to a second l
 ## Backlog
 
 - "What is in the backlog", "what is next" — `dispatch backlog [project]`; to the owner — items by project, your recommendation in one line.
-- "Add it to the backlog", "we'll do it later" — an item in `projects/<project>/docs/backlog.md` (common — `docs/backlog.md`), section "Next", "Later" or "Deferred", and a commit. An item is 1–3 lines about the work: what the user gets, where to start, what is in the way; no dates and no "the owner said". No file — create it with these sections.
+- "Add it to the backlog", "we'll do it later" — an item in `projects/<project>/docs/backlog.md` (common — `docs/backlog.md`), section "Next", "Later" or "Deferred", and a commit. An item is 1–3 lines about the work: what the user gets, where to start, what is in the way; no dates and no "the owner said"; only what must be done by a day gets a field `due: YYYY-MM-DD`: when it has passed, the page and `dispatch backlog` say so. No file — create it with these sections.
 - An item is taken into work — an ordinary task for a lead; the lead deletes the item when merging.
 
 ## A lead's question (`needs_owner` in the status)

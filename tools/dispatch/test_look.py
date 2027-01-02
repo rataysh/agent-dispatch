@@ -1,5 +1,6 @@
 """look.py: the screen of an agent and a small file of its copy, also from a helper; nothing secret on the way."""
 import base64
+import ipaddress
 import os
 import sys
 import time
@@ -121,6 +122,18 @@ class TestHidden(unittest.TestCase):
                 for piece in (secret[:cut], *rest):
                     self.assertNotIn(piece, out, (secret[:6], cut))
                 self.assertIn("go on", out)
+
+    def test_an_address_of_tailscale(self):
+        first = ipaddress.ip_address(0x64400000)  # the range every Tailscale network shares, 2**22 addresses: its edges, nobody's own
+        last, name = first + 2**22 - 1, "board.tail1234.ts.net"
+        for address in (f"{first}", f"{first + 1}:8377", f"http://{last}/page", f"me@{first + 1}", name, f"https://{name}:8443/x", "fd7a:115c:a1e0::1"):
+            out = redact.redact(f"open {address} now")
+            self.assertEqual(out, "open [inner address] now", address)
+        for plain in (f"{first - 1}", f"{last + 1}", "version 1.100.64", "lib/parts.net.js", "100.64 MB"):
+            self.assertEqual(redact.redact(plain), plain)
+        cut = redact.screen([f"│{'x' * 60} {'http://' + name[:10]}│", f"│{name[10:] + '/page go on':<76}│"])
+        self.assertNotIn(name[10:], "".join(cut))
+        self.assertIn("go on", cut[1])
 
     def test_an_ordinary_screen_stays(self):
         lines = ["Do you want to run", "  npm test -- --watch=false", "", "❯ 1. Yes", "  2. No, and tell what to do differently"]

@@ -34,7 +34,8 @@ class TestPlain(installed.Installed):
         self.assertTrue(self.command().startswith(f"cd {self.notes} && "))
         self.assertEqual(sorted(p.name for p in self.notes.iterdir()), ["a.txt", "deep"], "nothing of ours in the folder")
         for path, allowed in ((self.notes / "new.txt", True), (self.root / "mine/rules.md", False), (Path(run["worktree"]) / "CLAUDE.md", False),
-                              (self.toys / "game/ok.txt", False), (self.paths.state / "problems/x.md", True)):
+                              (self.toys / "game/ok.txt", False), (self.paths.state / "problems/x.md", True),
+                              (self.paths.state / "work" / run["run_id"] / "a.py", True), (self.paths.state / "work/other-1/a.py", False)):
             self.assertEqual(self.hook("scope-guard", "Write", {"file_path": str(path)}, self.notes) is None, allowed, path)
         brief = Path(run["brief"]).read_text()
         self.assertIn(f"dispatch undo {run['run_id']}", brief)

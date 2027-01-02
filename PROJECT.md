@@ -3,7 +3,7 @@ kind: hub                 # the workshop itself: rules, hooks, tools, dispatcher
 strictness: prototype
 validate: false
 publish: none
-checks: ls .claude/hooks/test_*.py stacks/*/hooks/test_*.py stacks/*/tools/test_*.py tools/*/test_*.py 2>/dev/null | xargs -P 5 -n 1 sh -c 'o=$(python3 -B -m unittest discover -s $(dirname $0) -p $(basename $0) 2>&1) || { echo "== $0"; echo "$o" | tail -12; exit 1; }' && true   # all tests of hooks and tools, one file per process
+checks: python3 -B tools/all-tests/run.py && python3 -B tools/repo-hygiene/check.py   # every test file in a process of its own, then cleanliness
 reviewer: codex
 skills_off: []
 sparse_extra: []

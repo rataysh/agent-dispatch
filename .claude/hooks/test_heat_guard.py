@@ -40,6 +40,19 @@ class HeatGuardTests(HookCase):
         for cmd, said in zip(LIGHT, side_by_side(self.bash, LIGHT)):
             self.assertIsNone(said, cmd)
 
+    def test_the_refusal_says_that_nothing_was_run(self):
+        """One command wrote the scene and started it: refused whole, and the agent thought the file was there."""
+        self.assertIn("NOTHING of this command was run", self.bash("echo x > scene.py && blender -b -P scene.py") or "")
+
+    def test_a_folder_named_like_a_program_is_not_the_program(self):
+        (self.tmp / "out/blender").mkdir(parents=True)
+        for n, text in enumerate(('ROOT / "blender" / "a.mp4"', 'os.path.join(ROOT, "blender", "a.mp4")', 'OUT / "blender"', '"out/blender"', '"out/blender/a.mp4"')):
+            (self.tmp / f"clip{n}.py").write_text(f'OUT = Path("out")\nsubprocess.run(["ffmpeg", "-i", str({text}), "b.mp4"])\n')
+            self.assertIsNone(self.bash(f"python3 clip{n}.py"), text)
+        for n, text in enumerate(('ROOT / "blender" / "a.blend", "blender"', '"/opt/blender/blender"', 'BIN / "unity"', 'os.path.join("opt", "blender")')):
+            (self.tmp / f"film{n}.py").write_text(f"subprocess.run([{text}])\n")
+            self.assertIn("eavy work", self.bash(f"python3 film{n}.py") or "", text)
+
     def test_a_script_named_in_the_rules_is_heavy(self):
         (self.state / "machine.json").write_text('{"heavy_scripts": ["tools/play.mjs"]}')
         self.assertIn("play.mjs", self.bash("node tools/play.mjs --bots 4") or "")

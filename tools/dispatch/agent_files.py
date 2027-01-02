@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from closed_places import named_in
+
 
 def report_of(run: dict) -> str:
     return str(Path(run["status_file"]).parent.parent / "reports" / f"{run['run_id']}.md")
@@ -36,6 +38,9 @@ def git_dirs(run: dict) -> list[str]:
 
 
 def readable(run: dict) -> list[str]:
-    """What a researcher of Antigravity may read: its copy with the git data of the project, its brief, its own files. Not the state folder: other agents' reports are there."""
+    """What a researcher of Antigravity may read: its copy with the git data of the project, its brief, its own files. Not the state folder: other agents' reports are there, and only those the task names are open."""
     store = git_store(run) if not run.get("disposable") else None
-    return [run["worktree"], run["brief"], *own_files(run), *([str(store[1])] if store else [])]
+    state = Path(run["brief"]).parent.parent
+    own = own_files(run)
+    named = [p for p in named_in(Path(run["brief"]), state) if Path(p).parent in (state / "reports", state / "problems") and p not in own]
+    return [run["worktree"], run["brief"], *own, *named, *([str(store[1])] if store else [])]

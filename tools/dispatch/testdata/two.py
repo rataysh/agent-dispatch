@@ -85,6 +85,9 @@ class Two(foreign.World):
             self.worker.terminate()
             self.worker.wait()
             self.worker = None
+            late = time.monotonic() + 20  # what it has started still writes: the folder is removed only after that
+            while subprocess.run(["pgrep", "-f", f"{self.far.state}|{self.hub2}/|{self.root}/bin/"], capture_output=True).returncode == 0 and time.monotonic() < late:
+                time.sleep(0.05)
 
     def until(self, true, why: str, wait: float = 30.0):
         end = time.monotonic() + wait

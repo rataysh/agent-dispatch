@@ -51,6 +51,23 @@ class TestTogether(two.Two):
         self.dispatch("stop", rid)
         self.assertEqual((core.load_run(self.paths, rid)["state"], self.terms(self.far)["terminals"]), ("stopped", []))
 
+    def test_after_an_order_the_helper_pauses_between_two_words(self):
+        self.connect()
+        self.begin("--on", "book")
+        time.sleep(1)
+        heard, end = set(), time.monotonic() + 7
+        while time.monotonic() < end:
+            heard.add(machines.seen(self.paths.state, "book"))
+            time.sleep(0.02)
+        self.assertLessEqual(len(heard), 5, "one word in three seconds")
+
+    def test_the_folder_of_a_test_goes_only_after_what_the_helper_has_started(self):
+        late = self.far.state / "late.txt"
+        self.worker = two.subprocess.Popen(["/bin/sh", "-c", f"(sleep 1; echo x > '{late}') & sleep 30"])
+        time.sleep(0.3)
+        self.cut()
+        self.assertTrue(late.is_file())
+
     def test_a_refusal_there_is_a_refusal_here(self):
         self.connect()
         done = self.tried("start", "--project", "game", "--title", "Storm", "--task-file", self.task, "--on", "book", "--scope", "../x")

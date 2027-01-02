@@ -202,6 +202,7 @@ def computer(paths, notes: dict, now: float) -> dict:
 
 
 def view(paths, snap: dict | None, now: float) -> dict:
+    import due
     said = words(paths)
-    return {"at": now, "labels": labels(paths), "waiting": waiting(paths, said["notes"], now, snap), "working": working(paths, snap, said["notes"]), "next": said["next"], "machine": computer(paths, said["notes"], now),
+    return {"at": now, "overdue": due.shown(core.HUB, now), "labels": labels(paths), "waiting": waiting(paths, said["notes"], now, snap), "working": working(paths, snap, said["notes"]), "next": said["next"], "machine": computer(paths, said["notes"], now),
             "closed": [{"id": c["key"], "title": c["note"]["title"]} for c in said["closed"] if now - c["at"] < BACK_SEC and c["key"] not in said["notes"]]}

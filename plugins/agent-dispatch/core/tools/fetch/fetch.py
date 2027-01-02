@@ -194,7 +194,7 @@ class Loader:
             url = normal(url)
         except Bad as e:
             return {"result": "bad address", "why": str(e), "url": url}
-        kept = self.file("page", url)
+        kept = self.file("record", url)  # not "page": a page of JSON has that name itself
         known = self.remembered(kept)
         if known and (known["result"] == "refused" or not fresh) and (not known.get("file") or Path(known["file"]).is_file()):
             return {**known, "cached": True}

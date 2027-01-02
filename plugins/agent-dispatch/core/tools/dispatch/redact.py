@@ -19,10 +19,11 @@ RULES = [
     re.compile(r"(?<![0-9A-Za-z])[0-9a-f]{32,}(?![0-9A-Za-z])"),  # a long key or a commit hash: a quote needs neither
 ]
 # an inner address: a private zone, a private IP or a word like internal in the name
-INNER = re.compile(r"(?i)(?<![\w.@\-])(?:[a-z][a-z0-9+.\-]*://)?(?:"
-                   r"(?:[\w\-]+\.)+(?:internal|intranet|intra|corp|lan|local|home\.arpa)(?![\w.\-]*\w)"
+INNER = re.compile(r"(?i)(?<![\w.@\-])(?:[a-z][a-z0-9+.\-]*://)?(?:[\w.\-]+@)?(?:"
+                   r"(?:[\w\-]+\.)+(?:internal|intranet|intra|corp|lan|local|home\.arpa|ts\.net)(?![\w.\-]*\w)"
                    r"|(?=[\w.\-]*(?:internal|intranet|corp|vpn))[\w\-]+(?:\.[\w\-]+)*\.(?:[a-z]{2,})(?=[/:\s\"']|$)"
-                   r"|(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d+\.\d+)(?::\d+)?(?:/[^\s\"'<>]*)?")
+                   r"|fd7a:115c:a1e0:[0-9a-f:]+"  # Tailscale gives every computer this one, 100.64–100.127 and a name in ts.net
+                   r"|(?:10\.\d+|192\.168|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7]))\.\d+\.\d+)(?::\d+)?(?:/[^\s\"'<>]*)?")
 BEARER = re.compile(r"(?i)\b(bearer|basic)\s+[0-9A-Za-z_\-.=+/]{12,}")
 # the name of a secret field and its value: token=…, "client_secret": "…", X-Amz-Signature=…; --password … after a space
 SECRET_NAME = (r"(?:secret|token|api[_-]?key|access[_-]?key|private[_-]?key|signature|credential|" + speech.local().any("secret_name") + r")"
@@ -71,7 +72,7 @@ def screen(lines: list[str]) -> list[str]:
             pieces.append((last, words[0]))
             if len(words) > 1:
                 break
-        if len(pieces) > 1 and any(mark in redact("".join(word for _, word in pieces)) for mark in (MASK, "[email]")):
+        if len(pieces) > 1 and any(mark in redact("".join(word for _, word in pieces)) for mark in (MASK, "[email]", "[inner address]")):
             for no, word in pieces:
                 head, _, tail = lines[no].rpartition(word) if no == at else lines[no].partition(word)
                 lines[no] = head + MASK + tail

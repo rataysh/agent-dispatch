@@ -34,6 +34,17 @@ def heavy(argv: list[str], rules: dict) -> str:
     return name
 
 
+def is_folder(text: str, found: re.Match, near: list[Path]) -> bool:
+    """A folder that only has the name of a program: the path goes on after it, or there is such a folder."""
+    before, after = text[:found.start()], text[found.end():]
+    if re.match(r"\s*/", after) or re.search(r"join\([^()]*$", before) and re.match(r"\s*,", after):
+        return True
+    word = re.search(r"""[^"'\s]*$""", text[:found.end() - 1])[0]
+    if "/" not in word and not re.search(r"/\s*$", before):
+        return False  # a word by itself is a command
+    return any((root / word).is_dir() for root in near) or "/" not in word and any(p.is_dir() for root in near for p in root.glob(f"*/{word}"))
+
+
 def script(argv: list[str], here: Path, rules: dict) -> str:
     """The heavy program a script starts, by its text; its own tests only talk about it."""
     name = os.path.basename(argv[0])
@@ -52,8 +63,10 @@ def script(argv: list[str], here: Path, rules: dict) -> str:
         return path.name
     if path.suffix == ".sh":
         return next((n for inner, _ in hooklib.commands(text, here, False) if (n := heavy(inner, rules))), "")
-    named = re.search(rf"""["'/](?:{'|'.join(map(re.escape, rules["heavy_programs"]))})["']""", text, re.I) if rules["heavy_programs"] and STARTS.search(text) else None
-    return named[0].strip("\"'/") if named else ""
+    if not rules["heavy_programs"] or not STARTS.search(text):
+        return ""
+    names = re.finditer(rf"""["'/](?:{'|'.join(map(re.escape, rules["heavy_programs"]))})["']""", text, re.I)
+    return next((m[0].strip("\"'/") for m in names if not is_folder(text, m, [here, path.parent])), "")
 
 
 def decide(data: dict) -> str | None:
@@ -69,10 +82,10 @@ def decide(data: dict) -> str | None:
         if does == "take" and TAKEN.search(cmd) and not set(ABOUT) & set(argv):
             return None
         if does != "run" and (name := heavy(argv, rules) or script(argv, here, rules)):
-            return (f"heavy work ({name}) runs one at a time on this computer, and not while it is hot. Put the command behind the queue, in the background: "
+            return (f"NOTHING of this command was run, files it was to write are not there either. Heavy work ({name}) runs one at a time on this computer, and not while it is hot. Put the command behind the queue, in the background: "
                     'python3 "$UML_HUB/tools/dispatch/machine.py" run --for "<what it is, in plain words>" -- <the same command>. '
                     f"It starts at once when nothing is in the way; otherwise it waits by itself and the person sees it on the page. Code 75 — not started, repeat later. "
-                    "Until then go on with light work. A line of several commands: `… take --for \"<what>\" && <commands>`")
+                    "A couple of minutes at most — add --short: it goes before the long ones. Until then go on with light work. A line of several commands: `… take --for \"<what>\" && <commands>`")
     return None
 
 

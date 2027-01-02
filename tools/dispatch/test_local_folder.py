@@ -65,7 +65,7 @@ class TestAfterMerge(td.MergeBase):
     def test_nothing_in_the_way(self):
         ignore(self.repo, "config.local")
         (self.repo / "config.local").write_text(ONLY)
-        self.assertRegex(self.merge(), r"^[0-9a-f]{10}$")
+        self.assertRegex(self.merge(), rf"^[0-9a-f]{{10}}\nThe person's folder {self.repo.resolve()} is updated too$")
         self.assertTrue((self.repo / "b.txt").is_file())
         self.assertEqual((self.repo / "config.local").read_text(), ONLY)
 

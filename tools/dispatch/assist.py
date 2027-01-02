@@ -246,7 +246,7 @@ def keep_line(paths, me: dict, keeper: renew.Keeper, access, same, sleep) -> Non
         return same() and not keeper.gone()
 
     def note(**kv) -> None:
-        core.write_json(folder(paths.state) / "now.json", {**(core.read_json(folder(paths.state) / "now.json", None) or {}), **kv, "pid": os.getpid()})
+        helper_word.note(folder(paths.state) / "now.json", **kv)
     while stay():
         to = me["to"][tries % len(me["to"])]
         with tempfile.TemporaryFile() as errors:

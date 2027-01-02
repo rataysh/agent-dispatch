@@ -73,6 +73,9 @@ def work_off(paths, own: dict, now: float, begin) -> None:
                 core.write_json(path, {**o, "state": "done", "result": {"ok": False, "error": f"the order ({o['what']}) broke off in the middle, it may be half done: look at `dispatch status`"}})
         elif o["state"] == "heard" and now - o.get("at", 0) > KEEP:
             path.unlink(missing_ok=True)
+    for o in all_:  # it has told its result and ended; kept here it would look like news at every moment, and the helper would never pause (assist.talk)
+        if o["state"] not in ("new", "begun") and (child := own.get(o["id"])) and child.poll() is not None:
+            del own[o["id"]]
     for o in all_:
         path = book(paths.state) / f"{o['id']}.json"
         if o["state"] == "new" and now - o.get("given", o.get("at", 0)) > given.WAIT.get(o["what"], given.USUAL):

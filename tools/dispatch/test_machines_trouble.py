@@ -13,12 +13,14 @@ import assist  # noqa: E402
 import cards  # noqa: E402
 import dispatch_core as core  # noqa: E402
 import errands  # noqa: E402
+import helper_word  # noqa: E402
 import joining  # noqa: E402
 import machines  # noqa: E402
 import orders  # noqa: E402
 import test_machines as tm  # noqa: E402
 import two  # noqa: E402
 
+real = core.write_json
 RUN, ASKS = "demo-1-book", "state: waiting\nneeds_owner: which colour? | go: red\n"
 
 
@@ -90,6 +92,29 @@ class TestGone(tm.Far):
         errands.work_off(far, own, self.now + 6 * 3600, begin)
         self.assertEqual(begun, ["1", "2"])
         self.assertIn("too late", errands.ledger(far.state)[2]["result"]["error"])
+
+    def test_an_order_that_has_ended_is_forgotten(self):
+        """Its process stayed in the list for ever, and the helper, which looks for an ended one, never paused again."""
+        far, child = self.far(), mock.Mock(poll=lambda: None)
+        errands.take_orders(far, [{"id": "1-aaaaaaaaaaaa", "what": "start", "args": {}, "age": 0}], self.now)
+        own, path = {}, errands.book(far.state) / "1-aaaaaaaaaaaa.json"
+        errands.work_off(far, own, self.now, lambda path: child)
+        core.write_json(path, {**core.read_json(path, None), "state": "done", "result": {"ok": True}})
+        errands.work_off(far, own, self.now, None)
+        self.assertEqual(list(own), ["1-aaaaaaaaaaaa"], "it still runs: its end is waited for")
+        child.poll = lambda: 0
+        errands.work_off(far, own, self.now, None)
+        self.assertEqual(own, {})
+
+    def test_the_record_of_the_connection_is_written_only_when_it_says_something_new(self):
+        at, written = self.far().state / "assist/now.json", []
+        with mock.patch.object(core, "write_json", side_effect=lambda path, data: written.append(data) or real(path, data)):
+            for second in range(0, 60, 3):
+                helper_word.note(at, heard=self.now + second, trouble="", refused=[])
+            self.assertLessEqual(len(written), 5)
+            self.assertLess(self.now + 57 - core.read_json(at, None)["heard"], machines.QUIET, "a living connection is never called lost")
+            helper_word.note(at, trouble="no answer")
+            self.assertEqual(core.read_json(at, None)["trouble"], "no answer")
 
     def test_leaving_takes_back_what_has_not_begun(self):
         far = self.far()

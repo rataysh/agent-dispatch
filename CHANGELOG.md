@@ -2,6 +2,18 @@
 
 What changes for the person who uses the plugin. The newest is first.
 
+## 0.9.10
+
+- **The second Mac wrote gigabytes to its disk.** After its first task the helper never paused again and wrote its state many times a second. Now it does so only when something changes.
+- Right after a Mac wakes up a start is no longer refused because of a load that is already over.
+- Tailscale addresses are hidden on an agent's screen too, and the login before an address.
+- A short heavy job (`machine.py run --short`) goes before long ones that wait, one between two of them. A refusal of heavy work says that nothing of the command was run; a folder named `blender` is no longer taken for the program.
+- An item of a backlog with `due: YYYY-MM-DD` appears on the page and in `dispatch backlog` when the day has passed.
+- Reports and records a task names (`reports/<name>.md`) reach the agent with their full path; a researcher may open exactly those, and the start warns about what it will not see. For a task on your second Mac their text is sent there with the task.
+- After a merge the answer says that your own folder is up to date; agents used to report that it was not.
+- A Claude agent that works in a copy, or in an ordinary folder, has a place for working files that is deleted together with its copy. `dispatch status` names big folders nobody deletes; nothing that is there already is removed.
+- `fetch`: a page of JSON was replaced by the tool's own record while the answer was "ok".
+
 ## 0.9.9
 
 - **The second Mac could leave for good when a task on it was closed.** If an agent there had run `dispatch machines`, the helper's process and its login item were tied to that agent's own copy of the tool; closing the task removed the copy, and the helper switched itself off without a word. Now it always runs from the permanent copy, and if its code is removed under it, it goes on from there. Is yours silent now? Once there, in the Terminal: `dispatch machines`.

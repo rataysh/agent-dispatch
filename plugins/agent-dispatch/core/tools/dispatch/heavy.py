@@ -77,6 +77,11 @@ def holder(state: Path) -> dict | None:
     return {"pid": it["pid"], "what": str(it.get("what") or "heavy work"), "run": str(it.get("run") or ""), "since": heat.number(it.get("since"))}
 
 
+def place_in_line(w: dict, passed: bool) -> tuple:
+    """Who came first goes first; short work goes before the long, unless the one before it has done so already: the long do not wait for ever."""
+    return (not w["short"] or passed, w["since"], w["pid"])
+
+
 def waiting(state: Path) -> list[dict]:
     """Who waits now, the first first; one whose process is gone does not."""
     out = []
@@ -86,11 +91,12 @@ def waiting(state: Path) -> list[dict]:
             with contextlib.suppress(OSError):
                 path.unlink()
         elif all(isinstance(it.get(k), str) for k in ("what", "run", "why")):
-            out.append({"pid": int(path.stem), **{k: it[k] for k in ("what", "run", "why")}, **{k: heat.number(it.get(k)) for k in ("since", "until", "seen")}})
+            out.append({"pid": int(path.stem), **{k: it[k] for k in ("what", "run", "why")}, **{k: heat.number(it.get(k)) for k in ("since", "until", "seen")}, "short": it.get("short") is True})
     return sorted(out, key=lambda w: (w["since"], w["pid"]))
 
 
-def claim(state: Path, what: str, run: str, pid: int, now: float) -> bool:
+def claim(state: Path, what: str, run: str, pid: int, now: float, passing: bool = False) -> bool:
+    """`passing` — ahead of a long one that came earlier."""
     try:
         (state / "heavy").mkdir(mode=0o700, parents=True, exist_ok=True)
         with open(state / "heavy/lock", "a") as lock:
@@ -98,6 +104,7 @@ def claim(state: Path, what: str, run: str, pid: int, now: float) -> bool:
             if holder(state):
                 return False
             heat.write(state / "heavy/holder.json", {"pid": pid, "born": born(pid), "group": group_of(pid), "what": what, "run": run, "since": now})
+            heat.write(state / "heavy/passed.json", {"passed": passing})
     except OSError:  # no place to write it down: work is not held up for that
         pass
     return True
@@ -114,8 +121,8 @@ def release(state: Path, pid: int) -> None:
 class Waiter:
     """One line of the list, kept fresh while its process waits."""
 
-    def __init__(self, state: Path, what: str, run: str, now: float):
-        self.path, self.data = state / "heavy/waits" / f"{os.getpid()}.json", {"what": what, "run": run, "since": now, "born": born(os.getpid())}
+    def __init__(self, state: Path, what: str, run: str, now: float, short: bool = False):
+        self.path, self.data = state / "heavy/waits" / f"{os.getpid()}.json", {"what": what, "run": run, "since": now, "born": born(os.getpid()), "short": short}
         with contextlib.suppress(OSError):
             self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
@@ -128,8 +135,8 @@ class Waiter:
             self.path.unlink()
 
 
-def take(state: Path, what: str, run: str, pid: int, ask=None, clock=time.time, sleep=time.sleep, say=print) -> int:
-    """0 — the place is pid's, start; LATER — not started. A script inside heavy work that has the place already passes at once.
+def take(state: Path, what: str, run: str, pid: int, ask=None, clock=time.time, sleep=time.sleep, say=print, short: bool = False) -> int:
+    """0 — the place is pid's, start; LATER — not started. A script inside heavy work that has the place already passes at once. `short` — a couple of minutes: it goes before the long ones that wait.
 
     Two clocks: while another job holds the place, `turn_minutes`; once only the Mac itself is in the way, `wait_minutes`."""
     import machine
@@ -138,19 +145,21 @@ def take(state: Path, what: str, run: str, pid: int, ask=None, clock=time.time, 
         return 0
     rules, start, alone, told = machine_rules.load(state), clock(), None, None
     longest, turn = rules["wait_minutes"] * 60, rules["turn_minutes"] * 60
-    me, whose = Waiter(state, what, run, start), born(pid)
+    me, whose, mine = Waiter(state, what, run, start, short), born(pid), {"short": short, "since": start, "pid": os.getpid()}
     try:
         while True:
             if not alive(pid, whose):
                 return LATER  # the script that asked is gone
             now, held = clock(), holder(state)
-            first = next((w for w in waiting(state) if w["pid"] != os.getpid() and w["why"] != "pause" and now - w["seen"] < SILENT and (w["since"], w["pid"]) < (start, os.getpid())), None)
+            passed = heat.read(state / "heavy/passed.json").get("passed") is True
+            others = [w for w in waiting(state) if w["pid"] != os.getpid() and w["why"] != "pause" and now - w["seen"] < SILENT]
+            first = min((w for w in others if place_in_line(w, passed) < place_in_line(mine, passed)), key=lambda w: place_in_line(w, passed), default=None)
             if other := held or first:
-                alone, why, until, words = None, "turn", start + turn, f"{'heavy work runs already' if held else 'somebody came earlier'}: {other['what']}"
+                alone, why, until, words = None, "turn", start + turn, f"{'heavy work runs already' if held else 'somebody is before it'}: {other['what']}"
             else:
                 alone = now if alone is None else alone
                 answer = ask(now - alone, now)
-                if answer.go and claim(state, what, run, pid, now):
+                if answer.go and claim(state, what, run, pid, now, short and any(not w["short"] and w["since"] < start for w in others)):
                     if told or answer.notes:
                         say(f"{what}: {answer.line()}")
                     return 0

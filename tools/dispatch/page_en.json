@@ -3,6 +3,8 @@
   "title": "Dispatcher",
   "waiting": "Waiting for you",
   "waiting_empty": "Nothing is waiting for you.",
+  "overdue": "The date has passed",
+  "overdue_since": "was due on",
   "working": "In progress",
   "working_empty": "No agent is working now.",
   "next": "Next steps",

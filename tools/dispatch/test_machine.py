@@ -231,6 +231,36 @@ class TestPlace(Clocked):
         self.sleep = sleep
         self.assertEqual((self.take({0: 1}), self.now - T), (0, 900 + 600))
 
+    def wait_of(self, since, short=False):
+        pid = self.process().pid
+        heat.write(self.state / f"heavy/waits/{pid}.json", {"what": "a film", "run": "x", "why": "turn", "since": since, "until": T + 9e5, "seen": T + 9e5, "born": heavy.born(pid), "short": short})
+        return pid
+
+    def test_short_work_passes_between_two_long_ones_but_not_twice_in_a_row(self):
+        """A fix of a minute waited behind long jobs that had come earlier."""
+        (self.state / "heavy/waits").mkdir(parents=True)
+        film = self.wait_of(T - 600)
+        take = lambda short: heavy.take(self.state, "one shot", "game-1", os.getpid(), self.ask("heavy", {0: 0}), lambda: self.now, self.sleep, self.said.append, short=short)
+        self.assertEqual((take(True), self.now), (0, T), "past the film that waits")
+        heavy.release(self.state, os.getpid())
+        self.assertEqual(take(True), machine.LATER, "the film's turn: it does not wait for ever")
+        (self.state / f"heavy/waits/{film}.json").unlink()
+        self.assertEqual(take(False), 0)
+        heavy.release(self.state, os.getpid())
+        self.wait_of(self.now - 60)
+        self.assertEqual(take(True), 0, "a long one has worked since")
+
+    def test_a_long_one_lets_the_short_one_go_first(self):
+        (self.state / "heavy/waits").mkdir(parents=True)
+        shot = self.wait_of(T + 60, short=True)
+
+        def sleep(sec):
+            self.now += sec
+            if self.now == T + 30:
+                (self.state / f"heavy/waits/{shot}.json").unlink()
+        self.sleep = sleep
+        self.assertEqual((self.take({0: 0}), self.now - T), (0, 30))
+
     def test_who_came_first_goes_first_unless_it_is_silent(self):
         first = self.process()
         path = self.state / f"heavy/waits/{first.pid}.json"
